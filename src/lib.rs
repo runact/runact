@@ -43,6 +43,7 @@ pub mod hotswap;
 pub mod net;
 pub mod process;
 pub mod resource;
+pub(crate) mod telemetry;
 pub mod timer;
 
 mod compute;

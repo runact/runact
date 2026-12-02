@@ -63,7 +63,7 @@ runact-web/         # HTTP/WebSocket layer (separate crate, workspace member)
 - **"Done" = full gate green + no scope creep.** Nothing else counts.
 - **No test, no feature.** Every requirement maps to a test that fails first.
 - **Fix the implementation, NEVER the test.** A failing test means the code is wrong.
-- **No new dependencies** (core deps are exactly: `crossbeam-channel`, `libc`, `serde`, `tracing`, `thiserror`, plus the optional `libloading` behind `hot_code_loading`). Any addition needs an explicit architectural justification in the docs first.
+- **Curated dependencies only** — core: `crossbeam-channel`, `libc`, `thiserror`; optional default-on: `serde`, `tracing`; optional off: `libloading` (`hot_code_loading`). Dev-only: `criterion`, `tracing-subscriber`. Any addition needs a row in `docs/dependencies.md` and an architectural justification.
 - **No Tokio** in core dependencies. Specialized I/O libraries belong to applications, not the crate root.
 - **No type-error suppression** (`as any`/`unsafe`/`.unwrap()` in library code) — this is a `-D warnings` clippy/rustdoc gate anyway.
 - **Do not commit** unless explicitly asked.
@@ -74,7 +74,7 @@ runact-web/         # HTTP/WebSocket layer (separate crate, workspace member)
 ## Conventions
 
 - Follow the architecture: actors are synchronous and cooperative (`fn handle(&mut self, msg, ctx)`); async is for I/O-waiting; compute pool is for CPU. An actor must never occupy a scheduler worker while waiting.
-- Error types via `thiserror`; every public type `#[must_use]`; structured logging via `tracing` (never `println!`/`eprintln!` in library code).
+- Error types via `thiserror`; every public type `#[must_use]`; library logging goes through `crate::telemetry::*` (never `println!`/`eprintln!`).
 - Ownership, not `Arc<Mutex<…registry>>` — see `docs/architecture.md` §32 (async plan) / ownership model.
 - Keep the public API small. `Runtime::new/spawn/send/request/shutdown` are the surface; scheduler internals stay private.
 - Benchmarks are criterion in `benches/runact_bench.rs`; run them when perf-affecting changes land. Async runtime perf targets are engineering goals, not guarantees (see `docs/async-runtime.md`).

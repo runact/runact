@@ -94,3 +94,8 @@ Rust 1.85 (edition 2024).
 ## License
 
 MIT OR Apache-2.0
+
+## Dependencies
+
+Runact keeps a small, curated dependency set: proven core crates, optional
+integrations, and dev-only tooling. See [docs/dependencies.md](docs/dependencies.md).

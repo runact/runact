@@ -1,8 +1,7 @@
-use serde::{Deserialize, Serialize};
-
 /// Stable, unique identifier for an actor.
 #[must_use]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ActorId(u64);
 
 impl ActorId {

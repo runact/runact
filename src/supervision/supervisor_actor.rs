@@ -80,6 +80,10 @@ impl Actor for SupervisorActor {
                 );
             }
             SupervisorMessage::ChildCrashed { child_id, reason } => {
+                // `reason` is only consumed by tracing events; keep it used
+                // when the optional `tracing` feature is disabled.
+                #[cfg(not(feature = "tracing"))]
+                let _ = &reason;
                 let max_restarts = self.max_restarts();
                 let new_restart_count = self
                     .children
@@ -96,7 +100,7 @@ impl Actor for SupervisorActor {
                         if let Some(last) = entry.last_restart_at {
                             let elapsed = last.elapsed();
                             if elapsed < delay {
-                                tracing::warn!(
+                                crate::telemetry::warn!(
                                     child_id = %child_id,
                                     name = %entry.name,
                                     restart_count = new_restart_count,
@@ -111,7 +115,7 @@ impl Actor for SupervisorActor {
 
                         entry.alive = true;
                         entry.last_restart_at = Some(Instant::now());
-                        tracing::warn!(
+                        crate::telemetry::warn!(
                             child_id = %child_id,
                             name = %entry.name,
                             restart_count = new_restart_count,
@@ -122,7 +126,7 @@ impl Actor for SupervisorActor {
                         );
                     } else {
                         entry.alive = false;
-                        tracing::error!(
+                        crate::telemetry::error!(
                             child_id = %child_id,
                             name = %entry.name,
                             restart_count = new_restart_count,

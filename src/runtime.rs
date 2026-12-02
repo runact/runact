@@ -230,10 +230,10 @@ impl Runtime {
         let pending_actors = self.pending_actors.clone();
         pending_actors.fetch_add(1, Ordering::SeqCst);
 
-        tracing::info!(actor_id = %id, "spawned actor");
+        crate::telemetry::info!(actor_id = %id, "spawned actor");
 
         self.scheduler.spawn(move || {
-            let _span = tracing::info_span!("actor_loop", actor_id = %id).entered();
+            let _span = crate::telemetry::info_span!("actor_loop", actor_id = %id).entered();
             loop {
                 if stop.load(Ordering::Relaxed) {
                     match rx.try_recv() {
@@ -259,7 +259,7 @@ impl Runtime {
                             continue;
                         }
                         Err(_) => {
-                            tracing::info!(actor_id = %id, "actor stopped");
+                            crate::telemetry::info!(actor_id = %id, "actor stopped");
                             pending_actors.fetch_sub(1, Ordering::SeqCst);
                             break;
                         }
@@ -270,7 +270,7 @@ impl Runtime {
                         match envelope {
                             MessageEnvelope::Message(msg) => {
                                 if let Ok(msg) = msg.downcast::<A::Message>() {
-                                    tracing::trace!(actor_id = %id, "handling message");
+                                    crate::telemetry::trace!(actor_id = %id, "handling message");
                                     ctx.set_reply_sender(None);
                                     let _ = actor.handle(*msg, &mut ctx);
                                 }
@@ -281,7 +281,7 @@ impl Runtime {
                                 ..
                             } => {
                                 if let Ok(msg) = payload.downcast::<A::Message>() {
-                                    tracing::trace!(actor_id = %id, "handling request");
+                                    crate::telemetry::trace!(actor_id = %id, "handling request");
                                     ctx.set_reply_sender(Some(reply_sender));
                                     let _ = actor.handle(*msg, &mut ctx);
                                 }
@@ -309,7 +309,7 @@ impl Runtime {
 
     /// Send a fire-and-forget message to an actor (non-blocking).
     pub fn send<M: Send + 'static>(&self, target: ActorId, message: M) -> Result<(), RuntimeError> {
-        tracing::debug!(target_id = %target, "send");
+        crate::telemetry::debug!(target_id = %target, "send");
         let senders = self
             .senders
             .read()
@@ -331,7 +331,7 @@ impl Runtime {
         target: ActorId,
         message: M,
     ) -> Result<(), RuntimeError> {
-        tracing::debug!(target_id = %target, "send_blocking");
+        crate::telemetry::debug!(target_id = %target, "send_blocking");
         let senders = self
             .senders
             .read()
@@ -351,7 +351,7 @@ impl Runtime {
         message: M,
     ) -> Result<RequestHandle, RuntimeError> {
         let request_id = self.request_counter.fetch_add(1, Ordering::Relaxed);
-        tracing::debug!(target_id = %target, request_id, "request");
+        crate::telemetry::debug!(target_id = %target, request_id, "request");
         let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
 
         let senders = self
@@ -573,7 +573,7 @@ impl Runtime {
             std::thread::sleep(Duration::from_millis(10));
         }
 
-        tracing::info!(
+        crate::telemetry::info!(
             timeout_ms = self.shutdown_timeout.as_millis() as u64,
             "runtime shutdown"
         );
@@ -624,7 +624,7 @@ impl Runtime {
             }
         };
 
-        tracing::info!(?result, "hot code load complete");
+        crate::telemetry::info!(?result, "hot code load complete");
         Ok(result)
     }
 

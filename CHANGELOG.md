@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-02
+
+### Added
+
+- Wake-aware `CancellationToken`: `cancelled()` resolves on cancel.
+- `TaskHandle<T>` implements `Future` and exposes `join()`.
+- `RuntimeHandle`, `live_task_count`, `drain_tasks`, and
+  `RuntimeConfig::async_workers`.
+- Single timer-driver thread for `sleep`/`timeout`; no thread per timer and no
+  busy-poll.
+- `runact::telemetry` facade; `tracing` and `serde` are optional features
+  (default on). `hot_code_loading` remains optional and off by default.
+- Dependency policy in `docs/dependencies.md`.
+
+### Changed
+
+- `net` is compiled only on Linux/Android; other platforms build without it.
+- `runact-web` 0.3.1.
+
 ## [1.3.3] - 2026-11-18
 
 ### Changed

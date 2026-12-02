@@ -14,15 +14,20 @@ categories = ["asynchronous", "concurrency"]
 readme = "README.md"
 
 [features]
-default = []
+default = ["serde", "tracing"]
+serde = ["dep:serde"]
+tracing = ["dep:tracing"]
 hot_code_loading = ["dep:libloading"]
 
 [dependencies]
+# Curated core: proven building blocks, all internal (no public type leaks).
 crossbeam-channel = "0.5"
-libc = "0.2"
-serde = { version = "1", features = ["derive"] }
-tracing = "0.1"
-thiserror = "1"
+libc = "0.2"                 # epoll reactor on Linux/Android
+thiserror = "1"              # error boilerplate
+
+# Optional integrations, enabled by default to preserve 1.x behavior.
+serde = { version = "1", features = ["derive"], optional = true }
+tracing = { version = "0.1", optional = true }
 libloading = { version = "0.8", optional = true }
 
 [dev-dependencies]
@@ -32,3 +37,7 @@ criterion = { version = "0.5", features = ["html_reports"] }
 [[bench]]
 name = "runact_bench"
 harness = false
+
+[[example]]
+name = "counter"
+required-features = ["tracing"]

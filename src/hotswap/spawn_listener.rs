@@ -82,7 +82,7 @@ impl SpawnListener {
 
     pub fn spawn_listener_thread(self) {
         thread::spawn(move || {
-            let _span = tracing::info_span!("spawn_listener").entered();
+            let _span = crate::telemetry::info_span!("spawn_listener").entered();
             loop {
                 if self.stop.load(Ordering::Relaxed) {
                     break;
@@ -116,7 +116,7 @@ impl SpawnListener {
                             }
 
                             self.pending_actors.fetch_add(1, Ordering::SeqCst);
-                            tracing::info!(
+                            crate::telemetry::info!(
                                 child_id = %child_id,
                                 module = %req.module_name,
                                 version = %vtable.version,
@@ -137,7 +137,7 @@ impl SpawnListener {
                             let module_name_clone = req.module_name.clone();
 
                             thread::spawn(move || {
-                                let _span = tracing::info_span!(
+                                let _span = crate::telemetry::info_span!(
                                     "child_actor",
                                     child_id = %child_id_clone,
                                     module = %module_name_clone
@@ -228,7 +228,7 @@ impl SpawnListener {
                                 }
                             });
                         } else {
-                            tracing::error!(
+                            crate::telemetry::error!(
                                 module = %req.module_name,
                                 "no module loaded for spawn request"
                             );

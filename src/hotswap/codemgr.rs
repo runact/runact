@@ -67,7 +67,7 @@ impl CodeManager {
         self.current_versions
             .insert(module_name.to_string(), versions.len() - 1);
 
-        tracing::info!(
+        crate::telemetry::info!(
             module = module_name,
             new_version = %new_version,
             old_version = %old_version,
