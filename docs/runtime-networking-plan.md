@@ -1,3 +1,6 @@
+> **Historical design plan.** The current implementation uses portable
+> blocking `std::net` sockets and has no epoll reactor; see `src/net/tcp_api.rs`.
+
 # Runact Runtime + Networking Plan
 
 ## 1. Objective

@@ -12,6 +12,9 @@ pub enum RuntimeError {
     ShutdownTimeout,
 
     RuntimeStopped,
+
+    /// Dynamic loading failed (hot code loading).
+    DynamicLoad(String),
 }
 
 impl fmt::Display for RuntimeError {
@@ -22,6 +25,7 @@ impl fmt::Display for RuntimeError {
             Self::ActorExists(id) => write!(f, "actor already exists: {id}"),
             Self::ShutdownTimeout => f.write_str("shutdown timeout"),
             Self::RuntimeStopped => f.write_str("runtime stopped"),
+            Self::DynamicLoad(message) => write!(f, "dynamic load failed: {message}"),
         }
     }
 }

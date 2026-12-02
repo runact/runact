@@ -184,8 +184,9 @@ loop {
 This pattern — actor per connection with dedicated reader/writer threads —
 is how `runact-web`'s WebSocket server works (see Chapter 14).
 
-## 12.6 I/O Reactor
+## 12.6 Blocking I/O
 
-Under the hood, `TcpListener` and `TcpStream` use blocking `std::net` sockets;
-`Reactor` (on Linux) that registers socket file descriptors for readiness
-events. This allows the runtime to efficiently multiplex many connections.
+`TcpListener` and `TcpStream` are portable blocking `std::net` sockets. There is
+no readiness reactor: connection-oriented code runs reads and writes on
+dedicated threads, as `NetConnection` and the WebSocket server do. Read and
+write timeouts are the mechanism for bounded waits and shutdown awareness.

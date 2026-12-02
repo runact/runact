@@ -9,6 +9,7 @@ use crate::error::RuntimeError;
 use crate::hotswap::types::ActorVTable;
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_void};
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -18,9 +19,34 @@ unsafe extern "C" {
     fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
     fn dlclose(handle: *mut c_void) -> c_int;
+    fn dlerror() -> *mut c_char;
+}
+
+/// Describe the most recent dynamic-loader error.
+fn last_error(context: &str) -> RuntimeError {
+    // SAFETY: `dlerror` returns either null or a NUL-terminated string owned
+    // by the loader until the next call.
+    unsafe {
+        let ptr = dlerror();
+        if ptr.is_null() {
+            RuntimeError::DynamicLoad(context.to_string())
+        } else {
+            let message = CStr::from_ptr(ptr).to_string_lossy().into_owned();
+            RuntimeError::DynamicLoad(format!("{context}: {message}"))
+        }
+    }
 }
 
 /// Wrapper around a dynamically loaded library with deterministic cleanup.
+///
+/// # Safety invariant
+///
+/// The library must outlive every [`ActorVTable`] obtained from it. The
+/// `vtable` fields are raw function pointers into the library; `dlclose` in
+/// `Drop` invalidates them. `CodeManager` owns the libraries, so it must not be
+/// dropped while any actor can still dispatch through a vtable. In particular,
+/// `Runtime::shutdown` waits for actors only up to `shutdown_timeout`; a
+/// wedged actor that outlives that deadline can race with unload.
 pub struct DynamicLibrary {
     handle: *mut c_void,
     #[allow(dead_code)]
@@ -35,14 +61,15 @@ unsafe impl Sync for DynamicLibrary {}
 impl DynamicLibrary {
     /// Load a shared library.
     pub fn load(path: &Path) -> Result<Self, RuntimeError> {
-        let path_string = path.to_string_lossy();
-        let c_path =
-            CString::new(path_string.as_bytes()).map_err(|_| RuntimeError::RuntimeStopped)?;
+        // Use the raw OS bytes: `to_string_lossy` can silently point at a
+        // different file for a non-UTF-8 path.
+        let c_path = CString::new(path.as_os_str().as_bytes())
+            .map_err(|_| RuntimeError::DynamicLoad("path contains NUL".to_string()))?;
         // SAFETY: `c_path` is a valid NUL-terminated path for the duration of
         // the call; the handle is owned by this struct and closed in `Drop`.
         let handle = unsafe { dlopen(c_path.as_ptr(), RTLD_NOW) };
         if handle.is_null() {
-            return Err(RuntimeError::RuntimeStopped);
+            return Err(last_error(&format!("dlopen({})", path.display())));
         }
         Ok(Self {
             handle,
@@ -61,7 +88,10 @@ impl DynamicLibrary {
         let c_name = CString::new(name).map_err(|_| RuntimeError::RuntimeStopped)?;
         let ptr = unsafe { dlsym(self.handle, c_name.as_ptr()) };
         if ptr.is_null() {
-            return Err(RuntimeError::RuntimeStopped);
+            return Err(last_error(&format!(
+                "dlsym({})",
+                String::from_utf8_lossy(name)
+            )));
         }
         Ok(unsafe { std::mem::transmute_copy(&ptr) })
     }
@@ -72,7 +102,9 @@ impl DynamicLibrary {
             let version_fn: extern "C" fn() -> *const i8 = self.symbol(b"runact_actor_version")?;
             let version_ptr = version_fn();
             if version_ptr.is_null() {
-                return Err(RuntimeError::RuntimeStopped);
+                return Err(RuntimeError::DynamicLoad(
+                    "runact_actor_version returned null".to_string(),
+                ));
             }
             let version = CStr::from_ptr(version_ptr)
                 .to_str()
@@ -83,7 +115,9 @@ impl DynamicLibrary {
                 self.symbol(b"runact_actor_type_name")?;
             let type_name_ptr = type_name_fn();
             if type_name_ptr.is_null() {
-                return Err(RuntimeError::RuntimeStopped);
+                return Err(RuntimeError::DynamicLoad(
+                    "runact_actor_type_name returned null".to_string(),
+                ));
             }
             let type_name = CStr::from_ptr(type_name_ptr)
                 .to_str()
@@ -94,7 +128,9 @@ impl DynamicLibrary {
                 self.symbol(b"runact_actor_vtable_ptr")?;
             let ptr = vtable_ptr_fn() as *const ActorVTable;
             if ptr.is_null() {
-                return Err(RuntimeError::RuntimeStopped);
+                return Err(RuntimeError::DynamicLoad(
+                    "runact_actor_vtable_ptr returned null".to_string(),
+                ));
             }
             let vtable = ptr.read();
 

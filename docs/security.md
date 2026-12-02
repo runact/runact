@@ -163,4 +163,4 @@ Compute tasks are isolated — panics are caught at the worker boundary and surf
 3. **Use capabilities for access control** — Only actors with the capability can use the resource
 4. **Clone to share** — `Arc` makes sharing cheap
 5. **Design capabilities around the principle of least privilege** — Grant only what the actor needs
-6. **Log capability usage** — Use `tracing` to record capability-related operations
+6. **Log capability usage** — Use `runact::log` to record capability-related operations

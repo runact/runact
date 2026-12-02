@@ -53,11 +53,24 @@ use std::time::Duration;
 pub trait SetReadTimeout {
     /// Set the read timeout for the stream.
     fn set_read_timeout(&mut self, timeout: Option<Duration>) -> std::io::Result<()>;
+
+    /// Set the write timeout for the stream.
+    ///
+    /// The default is a no-op for streams that cannot set one; the WebSocket
+    /// writer then relies on the peer reading. Implementors backed by a
+    /// `std::net::TcpStream` should delegate.
+    fn set_write_timeout(&mut self, _timeout: Option<Duration>) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 impl SetReadTimeout for std::net::TcpStream {
     fn set_read_timeout(&mut self, timeout: Option<Duration>) -> std::io::Result<()> {
         std::net::TcpStream::set_read_timeout(self, timeout)
+    }
+
+    fn set_write_timeout(&mut self, timeout: Option<Duration>) -> std::io::Result<()> {
+        std::net::TcpStream::set_write_timeout(self, timeout)
     }
 }
 
@@ -180,6 +193,9 @@ where
         stream
             .set_read_timeout(Some(Duration::from_millis(100)))
             .map_err(|e| HandshakeError::Io(e.to_string()))?;
+        stream
+            .set_write_timeout(Some(Duration::from_millis(100)))
+            .map_err(|e| HandshakeError::Io(e.to_string()))?;
 
         let mut buf = [0u8; 4096];
         // Read the HTTP upgrade request. For non-blocking streams (e.g.
@@ -210,27 +226,24 @@ where
         })
     }
 
-    /// Helper: read the HTTP upgrade request with retry for non-blocking streams.
+    /// Helper: read the HTTP upgrade request with retry on socket timeouts.
     ///
-    /// Reads at least one byte; retries on `WouldBlock` until data is available
-    /// or the total timeout elapses.
+    /// Reads at least one byte; retries on `WouldBlock`/`TimedOut` until data
+    /// arrives or the total timeout elapses. A blocking EOF (`Ok(0)`) is an
+    /// immediate handshake failure.
     fn read_handshake_request(stream: &mut S, buf: &mut [u8]) -> Result<usize, HandshakeError> {
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         loop {
             match stream.read(buf) {
                 Ok(0) => {
-                    // No data yet (non-blocking) — retry if within timeout
-                    if std::time::Instant::now() >= deadline {
-                        return Err(HandshakeError::Io(
-                            "timed out waiting for handshake request".to_string(),
-                        ));
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(1));
-                    continue;
+                    return Err(HandshakeError::Io(
+                        "connection closed before handshake".to_string(),
+                    ));
                 }
                 Ok(n) => return Ok(n),
                 Err(ref e)
                     if e.kind() == std::io::ErrorKind::WouldBlock
+                        || e.kind() == std::io::ErrorKind::TimedOut
                         || e.kind() == std::io::ErrorKind::Interrupted =>
                 {
                     if std::time::Instant::now() >= deadline {

@@ -297,7 +297,7 @@ The adapter isolates Tokio from the Runact core.
 Runact core provides:
 
 ```text
-TCP networking (TcpListener, TcpStream, Reactor)
+TCP networking (TcpListener, TcpStream; blocking std::net)
 Process management (spawn, stdin/stdout/stderr)
 ```
 

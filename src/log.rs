@@ -59,7 +59,8 @@ pub fn max_level() -> Level {
     }
 }
 
-/// Enable logging from `RUNACT_LOG`, defaulting to `warn` when set but empty.
+/// Enable logging from `RUNACT_LOG`. Unset or empty defaults to `warn`.
+/// Logging stays off until this is called.
 pub fn init_from_env() {
     match std::env::var("RUNACT_LOG") {
         Ok(value) => {

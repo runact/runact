@@ -370,77 +370,86 @@ impl AsyncWebSocket {
                 break;
             }
 
-            match rx.recv_timeout(std::time::Duration::from_millis(50)) {
-                Ok(Outbound::Frame(frame)) => {
-                    let encoded = frame.encode();
-                    let mut guard = match stream_arc.lock() {
-                        Ok(g) => g,
-                        Err(_) => break,
-                    };
-                    if let Some(stream) = guard.as_mut() {
-                        let _ = stream.write_all(&encoded);
-                        let _ = stream.flush();
-                    }
+            let encoded = match rx.recv_timeout(std::time::Duration::from_millis(50)) {
+                Ok(Outbound::Frame(frame)) => frame.encode(),
+                Ok(Outbound::Close(status)) => Frame {
+                    fin: true,
+                    opcode: OpCode::Close,
+                    masked: false,
+                    mask_key: [0; 4],
+                    payload: status.to_be_bytes().to_vec(),
                 }
-                Ok(Outbound::Close(status)) => {
-                    let frame = Frame {
-                        fin: true,
-                        opcode: OpCode::Close,
-                        masked: false,
-                        mask_key: [0; 4],
-                        payload: status.to_be_bytes().to_vec(),
-                    };
-                    let encoded = frame.encode();
-                    let mut guard = match stream_arc.lock() {
-                        Ok(g) => g,
-                        Err(_) => break,
-                    };
-                    if let Some(stream) = guard.as_mut() {
-                        let _ = stream.write_all(&encoded);
-                        let _ = stream.flush();
-                    }
+                .encode(),
+                Ok(Outbound::Ping(payload)) => Frame {
+                    fin: true,
+                    opcode: OpCode::Ping,
+                    masked: false,
+                    mask_key: [0; 4],
+                    payload,
                 }
+                .encode(),
+                Ok(Outbound::Pong(payload)) => Frame {
+                    fin: true,
+                    opcode: OpCode::Pong,
+                    masked: false,
+                    mask_key: [0; 4],
+                    payload,
+                }
+                .encode(),
                 Ok(Outbound::Shutdown) => break,
-                Ok(Outbound::Ping(payload)) => {
-                    let frame = Frame {
-                        fin: true,
-                        opcode: OpCode::Ping,
-                        masked: false,
-                        mask_key: [0; 4],
-                        payload,
-                    };
-                    let encoded = frame.encode();
-                    let mut guard = match stream_arc.lock() {
-                        Ok(g) => g,
-                        Err(_) => break,
-                    };
-                    if let Some(stream) = guard.as_mut() {
-                        let _ = stream.write_all(&encoded);
-                        let _ = stream.flush();
-                    }
-                }
-                Ok(Outbound::Pong(payload)) => {
-                    let frame = Frame {
-                        fin: true,
-                        opcode: OpCode::Pong,
-                        masked: false,
-                        mask_key: [0; 4],
-                        payload,
-                    };
-                    let encoded = frame.encode();
-                    let mut guard = match stream_arc.lock() {
-                        Ok(g) => g,
-                        Err(_) => break,
-                    };
-                    if let Some(stream) = guard.as_mut() {
-                        let _ = stream.write_all(&encoded);
-                        let _ = stream.flush();
-                    }
-                }
                 Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => break,
+            };
+
+            if !Self::write_all_with_shutdown(&stream_arc, &encoded, &shutdown) {
+                break;
             }
         }
+    }
+
+    /// Write a complete frame, releasing the stream lock on timeout so the
+    /// reader can still observe shutdown. Returns false if the connection is
+    /// gone or shutdown was requested.
+    fn write_all_with_shutdown<S: Write>(
+        stream_arc: &Arc<Mutex<Option<S>>>,
+        bytes: &[u8],
+        shutdown: &AtomicBool,
+    ) -> bool {
+        let mut offset = 0;
+        while offset < bytes.len() {
+            if shutdown.load(Ordering::SeqCst) {
+                return false;
+            }
+            let mut guard = match stream_arc.lock() {
+                Ok(g) => g,
+                Err(_) => return false,
+            };
+            let Some(stream) = guard.as_mut() else {
+                return false;
+            };
+            match stream.write(&bytes[offset..]) {
+                Ok(0) => return false,
+                Ok(n) => {
+                    offset += n;
+                    drop(guard);
+                }
+                Err(ref e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        || e.kind() == std::io::ErrorKind::TimedOut
+                        || e.kind() == std::io::ErrorKind::Interrupted =>
+                {
+                    drop(guard);
+                    thread::sleep(std::time::Duration::from_millis(1));
+                }
+                Err(_) => return false,
+            }
+        }
+        if let Ok(mut guard) = stream_arc.lock() {
+            if let Some(stream) = guard.as_mut() {
+                let _ = stream.flush();
+            }
+        }
+        true
     }
 }
 

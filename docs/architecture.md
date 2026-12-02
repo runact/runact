@@ -213,7 +213,7 @@ The identity allows:
 * sending messages (`Runtime::send`)
 * request/reply (`Runtime::request`)
 * supervision (`Supervisor`)
-* tracing (via `tracing` spans)
+* request correlation (via `RequestId` in the application layer)
 * cancellation (via `Cancellation`)
 * lifecycle tracking (`ActorInfo`)
 * debugging (`Runtime::inspect_actor`)
@@ -844,7 +844,7 @@ Running
           └── Stop
 ```
 
-The runtime tracks actor lifecycle via `ActorInfo` and `tracing` events.
+The runtime tracks actor lifecycle via `ActorInfo` and `runact::log` events.
 
 ---
 
@@ -948,19 +948,19 @@ pub struct Capability<H: ResourceHandle> {
 
 Runact exposes:
 
-* actor lifecycle events (via `tracing`)
+* actor lifecycle events (via `runact::log`)
 * mailbox metrics (`ActorInfo.mailbox_depth`)
 * scheduler metrics (worker count, task counts)
 * worker utilization
 * compute pool utilization
 * message latency (via benchmarks)
-* actor execution time (via `tracing` spans)
-* crashes (via `tracing::error!`)
+* actor execution time (not currently instrumented)
+* crashes (via `log_error!`)
 * restarts (via supervisor backoff)
 * queue saturation (via `MailboxFull` errors)
-* tracing spans (`tracing::info_span!`)
+* no span tree; request ids live in the application layer
 
-Tracing is integrated without making tracing mandatory for every application.
+Logging is optional (`RUNACT_LOG`) and does not impose a subscriber dependency.
 
 ```rust
 let stats = runtime.stats();
@@ -1083,7 +1083,7 @@ Advanced features remain optional:
 * Compute pool — optional, for CPU-intensive work
 * Timers — optional, for scheduled messages
 * Resources/Capabilities — optional, for access control
-* Tracing — optional, via `tracing-subscriber`
+* Logging — std-only via `runact::log` (`RUNACT_LOG`)
 
 ---
 
