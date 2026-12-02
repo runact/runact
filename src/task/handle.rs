@@ -32,7 +32,7 @@ use std::time::Duration;
 #[derive(Debug)]
 pub struct TaskHandle<T> {
     id: TaskId,
-    receiver: crossbeam_channel::Receiver<TaskResult>,
+    receiver: crate::channel::Receiver<TaskResult>,
     outcome: Mutex<Option<Result<T, TaskError>>>,
     completion: Arc<Completion>,
     /// Id of this handle's entry in `completion.waiters`, if registered.
@@ -46,7 +46,7 @@ impl<T> Unpin for TaskHandle<T> {}
 impl<T> TaskHandle<T> {
     pub(crate) fn new(
         id: TaskId,
-        receiver: crossbeam_channel::Receiver<TaskResult>,
+        receiver: crate::channel::Receiver<TaskResult>,
         completion: Arc<Completion>,
     ) -> Self {
         Self {
@@ -101,8 +101,8 @@ impl<T> TaskHandle<T> {
         }
         match self.receiver.try_recv() {
             Ok(result) => Some(self.store(result)),
-            Err(crossbeam_channel::TryRecvError::Empty) => None,
-            Err(crossbeam_channel::TryRecvError::Disconnected) => {
+            Err(crate::channel::TryRecvError::Empty) => None,
+            Err(crate::channel::TryRecvError::Disconnected) => {
                 Some(Err(TaskError::ExecutorShutdown))
             }
         }
@@ -118,7 +118,7 @@ impl<T> TaskHandle<T> {
         }
         match self.receiver.recv_timeout(timeout) {
             Ok(result) => self.store(result),
-            Err(crossbeam_channel::RecvTimeoutError::Timeout) => Err(TaskError::Timeout),
+            Err(crate::channel::RecvTimeoutError::Timeout) => Err(TaskError::Timeout),
             Err(_) => Err(TaskError::ExecutorShutdown),
         }
     }

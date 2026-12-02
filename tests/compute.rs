@@ -228,8 +228,8 @@ fn test_compute_cancellation() {
 fn test_compute_cancel_before_execution() {
     let runtime = Runtime::new().expect("create runtime");
 
-    let (ready_tx, ready_rx) = crossbeam_channel::bounded::<()>(1);
-    let (proceed_tx, proceed_rx) = crossbeam_channel::bounded::<()>(1);
+    let (ready_tx, ready_rx) = runact::channel::bounded::<()>(1);
+    let (proceed_tx, proceed_rx) = runact::channel::bounded::<()>(1);
 
     let handle = runtime
         .compute()

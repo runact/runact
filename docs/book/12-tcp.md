@@ -186,6 +186,6 @@ is how `runact-web`'s WebSocket server works (see Chapter 14).
 
 ## 12.6 I/O Reactor
 
-Under the hood, `TcpListener` and `TcpStream` use an epoll-based
+Under the hood, `TcpListener` and `TcpStream` use blocking `std::net` sockets;
 `Reactor` (on Linux) that registers socket file descriptors for readiness
 events. This allows the runtime to efficiently multiplex many connections.

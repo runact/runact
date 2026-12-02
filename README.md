@@ -22,11 +22,12 @@ See [Development Plan](docs/development-plan.md) for the full architecture.
 - **Structured concurrency** — cooperative `TaskGroup` (shared cancellation token; dropping the group does not cancel children)
 - **Async tasks** — native executor for standard Rust `Future`s with `Runtime::spawn_task`, awaitable `TaskHandle`, `RuntimeHandle`, graceful task draining, panic isolation, and deterministic shutdown
 - **Process management** — spawn processes, stdin/stdout/stderr, exit status, timeout, cancellation
-- **TCP networking** — Linux/Android `epoll` reactor plus `TcpListener`/`TcpStream` (stream I/O currently polls; `net` is cfg-gated, so other platforms build without it)
+- **TCP networking** — portable blocking `std::net` `TcpListener`/`TcpStream` with thread-based I/O
 - **Resources** — type-safe capability-based resource management
+- **Zero third-party dependencies** — `std` plus in-tree code only
 - **Backpressure** — bounded mailbox with `MailboxFull` error on overflow
 - **Hot code loading** (feature-gated `hot_code_loading`) — Pattern 2 dynamic supervision: load new actor module versions at runtime; version inspection is public, `DynamicSupervisor` construction still needs a public factory accessor
-- **Observability** — structured logging via `tracing`
+- **Observability** — std-only logging via `runact::log` (`RUNACT_LOG`)
 
 ## Quick Start
 

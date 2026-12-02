@@ -67,11 +67,11 @@ impl CodeManager {
         self.current_versions
             .insert(module_name.to_string(), versions.len() - 1);
 
-        tracing::info!(
-            module = module_name,
-            new_version = %new_version,
-            old_version = %old_version,
-            "hot code load: new processes will use new version"
+        crate::log_info!(
+            "hot code load: module={} new_version={} old_version={} (new processes will use new version)",
+            module_name,
+            new_version,
+            old_version
         );
 
         Ok(old_version)

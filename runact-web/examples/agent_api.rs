@@ -1,7 +1,3 @@
-#![cfg_attr(
-    not(any(target_os = "linux", target_os = "android")),
-    allow(dead_code, unused_imports, unused_variables)
-)]
 //! REST API server example.
 //!
 //! A simple REST API server that demonstrates using `runact-web`'s `Router`
@@ -86,7 +82,6 @@ fn extract_json_string(body: &str, key: &str) -> Option<String> {
         .map(|s| s.to_string())
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
 fn main() {
     let addr = std::env::var("AGENT_API_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".to_string());
     let listener = runact::net::tcp_api::TcpListener::bind(&addr).expect("bind");
@@ -262,9 +257,4 @@ fn find_header_end(data: &[u8]) -> Option<usize> {
         }
     }
     None
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
-fn main() {
-    eprintln!("agent_api requires runact::net (Linux/Android epoll)");
 }

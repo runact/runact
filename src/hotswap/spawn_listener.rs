@@ -40,10 +40,10 @@ impl StatePtr {
 /// dynamic supervision). Runs in its own OS thread, using `std::thread::spawn`
 /// for child actors.
 pub struct SpawnListener {
-    rx: crossbeam_channel::Receiver<SpawnRequest>,
+    rx: crate::channel::Receiver<SpawnRequest>,
     code_manager: Arc<Mutex<CodeManager>>,
     actors: Arc<RwLock<HashMap<ActorId, ActorInfo>>>,
-    senders: Arc<RwLock<HashMap<ActorId, crossbeam_channel::Sender<MessageEnvelope>>>>,
+    senders: Arc<RwLock<HashMap<ActorId, crate::channel::Sender<MessageEnvelope>>>>,
     stop: Arc<AtomicBool>,
     pending_actors: Arc<AtomicUsize>,
     mailbox_capacity: usize,
@@ -52,10 +52,10 @@ pub struct SpawnListener {
 impl SpawnListener {
     pub(crate) fn new(
         code_manager: Arc<Mutex<CodeManager>>,
-        senders: Arc<RwLock<HashMap<ActorId, crossbeam_channel::Sender<MessageEnvelope>>>>,
+        senders: Arc<RwLock<HashMap<ActorId, crate::channel::Sender<MessageEnvelope>>>>,
         mailbox_capacity: usize,
-    ) -> (Self, crossbeam_channel::Sender<SpawnRequest>) {
-        let (tx, rx) = crossbeam_channel::bounded(1024);
+    ) -> (Self, crate::channel::Sender<SpawnRequest>) {
+        let (tx, rx) = crate::channel::bounded(1024);
         let listener = Self {
             rx,
             code_manager,
@@ -82,7 +82,6 @@ impl SpawnListener {
 
     pub fn spawn_listener_thread(self) {
         thread::spawn(move || {
-            let _span = tracing::info_span!("spawn_listener").entered();
             loop {
                 if self.stop.load(Ordering::Relaxed) {
                     break;
@@ -95,9 +94,8 @@ impl SpawnListener {
                                 self.actors.read().map(|a| a.len() as u64 + 1).unwrap_or(1),
                             );
 
-                            let (tx, child_rx) = crossbeam_channel::bounded::<MessageEnvelope>(
-                                self.mailbox_capacity,
-                            );
+                            let (tx, child_rx) =
+                                crate::channel::bounded::<MessageEnvelope>(self.mailbox_capacity);
 
                             {
                                 let mut a = self.actors.write().unwrap();
@@ -116,11 +114,11 @@ impl SpawnListener {
                             }
 
                             self.pending_actors.fetch_add(1, Ordering::SeqCst);
-                            tracing::info!(
-                                child_id = %child_id,
-                                module = %req.module_name,
-                                version = %vtable.version,
-                                "spawned child via Pattern 2"
+                            crate::log_info!(
+                                "spawned child {} for module {} version {} via Pattern 2",
+                                child_id,
+                                req.module_name,
+                                vtable.version
                             );
 
                             // Deserialize initial state into heap-allocated actor memory.
@@ -134,22 +132,15 @@ impl SpawnListener {
                             let stop_clone = self.stop.clone();
                             let pending_clone = self.pending_actors.clone();
                             let child_id_clone = child_id;
-                            let module_name_clone = req.module_name.clone();
 
                             thread::spawn(move || {
-                                let _span = tracing::info_span!(
-                                    "child_actor",
-                                    child_id = %child_id_clone,
-                                    module = %module_name_clone
-                                )
-                                .entered();
                                 // Create a child ActorContext with access to the shared
                                 // senders map, so the child can send messages to other actors.
                                 let child_sender = senders_clone
                                     .read()
                                     .ok()
                                     .and_then(|s| s.get(&child_id_clone).cloned())
-                                    .unwrap_or_else(|| crossbeam_channel::bounded(1).0);
+                                    .unwrap_or_else(|| crate::channel::bounded(1).0);
                                 let child_ctx =
                                     crate::actor::ActorContext::new(child_id_clone, child_sender);
                                 let mut ctx = child_ctx;
@@ -200,10 +191,10 @@ impl SpawnListener {
                                                 }
                                             }
                                         },
-                                        Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                                        Err(crate::channel::RecvTimeoutError::Timeout) => {
                                             continue;
                                         }
-                                        Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
+                                        Err(crate::channel::RecvTimeoutError::Disconnected) => {
                                             if !state.is_null() {
                                                 unsafe {
                                                     (vtable_clone.drop_fn)(state.ptr());
@@ -228,16 +219,16 @@ impl SpawnListener {
                                 }
                             });
                         } else {
-                            tracing::error!(
-                                module = %req.module_name,
-                                "no module loaded for spawn request"
+                            crate::log_error!(
+                                "no module loaded for spawn request: {}",
+                                req.module_name
                             );
                         }
                     }
-                    Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                    Err(crate::channel::RecvTimeoutError::Timeout) => {
                         continue;
                     }
-                    Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
+                    Err(crate::channel::RecvTimeoutError::Disconnected) => {
                         break;
                     }
                 }

@@ -1,5 +1,3 @@
-#![cfg(any(target_os = "linux", target_os = "android"))]
-
 use runact_web::websocket::async_ws::WebSocketConfig;
 use runact_web::websocket::frame::{Frame, OpCode};
 use runact_web::websocket::runact_tcp::RunactTcpStream;

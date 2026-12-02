@@ -6,12 +6,12 @@ use crate::timer::{TimerHandle, TimerId};
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock, atomic::AtomicBool};
 
-type SenderMap = Arc<RwLock<HashMap<ActorId, crossbeam_channel::Sender<MessageEnvelope>>>>;
+type SenderMap = Arc<RwLock<HashMap<ActorId, crate::channel::Sender<MessageEnvelope>>>>;
 
-type ReplySender = crossbeam_channel::Sender<Box<dyn std::any::Any + Send>>;
+type ReplySender = crate::channel::Sender<Box<dyn std::any::Any + Send>>;
 
 /// Request to spawn a new child actor (Pattern 2 dynamic supervision).
-#[cfg(feature = "hot_code_loading")]
+#[cfg(all(feature = "hot_code_loading", unix))]
 pub struct SpawnRequest {
     /// Module name to look up in CodeManager for the current vtable
     pub module_name: String,
@@ -22,20 +22,17 @@ pub struct SpawnRequest {
 /// Context provided to actor handlers.
 pub struct ActorContext {
     actor_id: ActorId,
-    _sender: crossbeam_channel::Sender<MessageEnvelope>,
+    _sender: crate::channel::Sender<MessageEnvelope>,
     senders: Option<SenderMap>,
     reply_sender: Option<ReplySender>,
-    compute_sender: Option<crossbeam_channel::Sender<Task>>,
+    compute_sender: Option<crate::channel::Sender<Task>>,
     timer_handle: Option<TimerHandle>,
-    #[cfg(feature = "hot_code_loading")]
-    spawn_tx: Option<crossbeam_channel::Sender<SpawnRequest>>,
+    #[cfg(all(feature = "hot_code_loading", unix))]
+    spawn_tx: Option<crate::channel::Sender<SpawnRequest>>,
 }
 
 impl ActorContext {
-    pub(crate) fn new(
-        actor_id: ActorId,
-        sender: crossbeam_channel::Sender<MessageEnvelope>,
-    ) -> Self {
+    pub(crate) fn new(actor_id: ActorId, sender: crate::channel::Sender<MessageEnvelope>) -> Self {
         Self {
             actor_id,
             _sender: sender,
@@ -43,7 +40,7 @@ impl ActorContext {
             reply_sender: None,
             compute_sender: None,
             timer_handle: None,
-            #[cfg(feature = "hot_code_loading")]
+            #[cfg(all(feature = "hot_code_loading", unix))]
             spawn_tx: None,
         }
     }
@@ -56,14 +53,14 @@ impl ActorContext {
         self.reply_sender = reply_sender;
     }
 
-    pub(crate) fn set_compute_sender(&mut self, compute_sender: crossbeam_channel::Sender<Task>) {
+    pub(crate) fn set_compute_sender(&mut self, compute_sender: crate::channel::Sender<Task>) {
         self.compute_sender = Some(compute_sender);
     }
 
-    #[cfg(feature = "hot_code_loading")]
+    #[cfg(all(feature = "hot_code_loading", unix))]
     pub(crate) fn set_spawn_child_req_tx(
         &mut self,
-        tx: crossbeam_channel::Sender<crate::actor::context::SpawnRequest>,
+        tx: crate::channel::Sender<crate::actor::context::SpawnRequest>,
     ) {
         self.spawn_tx = Some(tx);
     }
@@ -141,7 +138,7 @@ impl ActorContext {
             .compute_sender
             .as_ref()
             .ok_or(ComputeError::SchedulerShutdown)?;
-        let (result_sender, result_receiver) = crossbeam_channel::bounded(1);
+        let (result_sender, result_receiver) = crate::channel::bounded(1);
         let cancelled = Arc::new(AtomicBool::new(false));
 
         let task = Task {
@@ -217,7 +214,7 @@ impl ActorContext {
     /// - [`RuntimeError::RuntimeStopped`] if the spawn channel is not configured
     ///   (i.e., the `hot_code_loading` feature is not enabled) or the runtime
     ///   has shut down.
-    #[cfg(feature = "hot_code_loading")]
+    #[cfg(all(feature = "hot_code_loading", unix))]
     #[cfg_attr(docsrs, doc(cfg(feature = "hot_code_loading")))]
     pub fn spawn_child(
         &self,

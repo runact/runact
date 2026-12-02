@@ -132,7 +132,7 @@ let mut runtime = Runtime::with_config(config).unwrap();
 
 ### Queue Capacity and Backpressure
 
-The compute queue uses `crossbeam_channel::unbounded`, so submissions are
+The compute queue uses an in-tree unbounded channel, so submissions are
 not rejected today and `ComputeError::QueueFull` is never returned.
 `queue_capacity` is recorded in the config as a soft limit for future
 bounded-queue support; do not rely on it for backpressure yet.

@@ -1,6 +1,5 @@
 use crate::headers::Headers;
 use crate::response::{Response, StatusCode};
-use base64::Engine as _;
 use std::error::Error;
 use std::fmt;
 
@@ -57,12 +56,10 @@ pub fn validate_upgrade_request(headers: &Headers) -> Result<(), UpgradeError> {
 }
 
 pub fn build_accept_key(client_key: &str) -> String {
-    use sha1::Digest;
-    let mut hasher = sha1::Sha1::new();
-    hasher.update(client_key.as_bytes());
-    hasher.update(WEBSOCKET_GUID.as_bytes());
-    let result = hasher.finalize();
-    base64::engine::general_purpose::STANDARD.encode(result)
+    let mut input = Vec::with_capacity(client_key.len() + WEBSOCKET_GUID.len());
+    input.extend_from_slice(client_key.as_bytes());
+    input.extend_from_slice(WEBSOCKET_GUID.as_bytes());
+    super::base64::encode(&super::sha1::sha1(&input))
 }
 
 pub fn build_upgrade_response(headers: &Headers) -> Result<Response, UpgradeError> {
@@ -84,4 +81,18 @@ pub fn build_upgrade_response(headers: &Headers) -> Result<Response, UpgradeErro
         headers: resp_headers,
         body: vec![],
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rfc6455_accept_key() {
+        // RFC 6455 §1.3 example.
+        assert_eq!(
+            build_accept_key("dGhlIHNhbXBsZSBub25jZQ=="),
+            "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+        );
+    }
 }

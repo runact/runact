@@ -96,13 +96,12 @@ impl Actor for SupervisorActor {
                         if let Some(last) = entry.last_restart_at {
                             let elapsed = last.elapsed();
                             if elapsed < delay {
-                                tracing::warn!(
-                                    child_id = %child_id,
-                                    name = %entry.name,
-                                    restart_count = new_restart_count,
-                                    backoff_remaining_ms = (delay - elapsed).as_millis() as u64,
-                                    reason = %reason,
-                                    "child crashed, backoff not elapsed, staying dead"
+                                crate::log_warn!(
+                                    "child {} ({}) crashed; backoff not elapsed ({} ms remaining), staying dead: {}",
+                                    child_id,
+                                    entry.name,
+                                    (delay - elapsed).as_millis(),
+                                    reason
                                 );
                                 entry.alive = false;
                                 return Ok(());
@@ -111,24 +110,24 @@ impl Actor for SupervisorActor {
 
                         entry.alive = true;
                         entry.last_restart_at = Some(Instant::now());
-                        tracing::warn!(
-                            child_id = %child_id,
-                            name = %entry.name,
-                            restart_count = new_restart_count,
-                            max_restarts = max_restarts,
-                            backoff_ms = delay.as_millis() as u64,
-                            reason = %reason,
-                            "child crashed, restarting"
+                        crate::log_warn!(
+                            "child {} ({}) crashed; restarting (count={}, max={}, backoff={} ms): {}",
+                            child_id,
+                            entry.name,
+                            new_restart_count,
+                            max_restarts,
+                            delay.as_millis(),
+                            reason
                         );
                     } else {
                         entry.alive = false;
-                        tracing::error!(
-                            child_id = %child_id,
-                            name = %entry.name,
-                            restart_count = new_restart_count,
-                            max_restarts = max_restarts,
-                            reason = %reason,
-                            "child exceeded max restarts, giving up"
+                        crate::log_error!(
+                            "child {} ({}) exceeded max restarts (count={}, max={}), giving up: {}",
+                            child_id,
+                            entry.name,
+                            new_restart_count,
+                            max_restarts,
+                            reason
                         );
                     }
                 }

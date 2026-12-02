@@ -36,10 +36,11 @@
 //! - **Hot code loading** — upgrade running actors without stopping the runtime (feature-gated).
 //!
 pub mod actor;
+pub mod channel;
 pub mod error;
-#[cfg(feature = "hot_code_loading")]
+#[cfg(all(feature = "hot_code_loading", unix))]
 pub mod hotswap;
-#[cfg(any(target_os = "linux", target_os = "android"))]
+pub mod log;
 pub mod net;
 pub mod process;
 pub mod resource;
@@ -51,20 +52,20 @@ mod runtime;
 mod scheduler;
 mod task;
 
-#[cfg(feature = "hot_code_loading")]
+#[cfg(all(feature = "hot_code_loading", unix))]
 pub use actor::context::SpawnRequest;
 pub use actor::{Actor, ActorContext, ActorError, ActorId};
 pub use compute::{ComputeConfig, ComputeError, ComputeHandle, ComputeScheduler};
 pub use error::RuntimeError;
 
-#[cfg(feature = "hot_code_loading")]
+#[cfg(all(feature = "hot_code_loading", unix))]
 pub use hotswap::dynamic_supervisor::{DynamicSupervisor, WorkPayload};
-#[cfg(feature = "hot_code_loading")]
+#[cfg(all(feature = "hot_code_loading", unix))]
 pub use hotswap::types::{
     ActorSpec, ActorVTable, DeserializeFn, DropFn, MessageHandler, MigrateFn, SerializeFn,
     VersionedActorRef, WorkItem, WorkerError, WorkerMessage, WorkerResponder,
 };
-#[cfg(feature = "hot_code_loading")]
+#[cfg(all(feature = "hot_code_loading", unix))]
 pub use hotswap::{
     ActorFactory, CodeChangeResult, CodeManager, CodePath, DynamicLibrary, HotSwappable,
     LibraryLoader, MigrationFn, MigrationRegistry, StateMigration,

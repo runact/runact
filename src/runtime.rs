@@ -1,9 +1,9 @@
-#[cfg(feature = "hot_code_loading")]
+#[cfg(all(feature = "hot_code_loading", unix))]
 use crate::actor::SpawnRequest;
 use crate::actor::{Actor, ActorContext, ActorId};
 use crate::compute::{ComputeConfig, ComputeScheduler};
 use crate::error::RuntimeError;
-#[cfg(feature = "hot_code_loading")]
+#[cfg(all(feature = "hot_code_loading", unix))]
 use crate::hotswap::{ActorFactory, CodeChangeResult, CodeManager, SpawnListener};
 use crate::scheduler::{MAX_REDUCTIONS, ReductionCounter, Scheduler};
 use crate::supervision::{ChildSpec, RestartStrategy, Supervisor};
@@ -11,9 +11,9 @@ use crate::task::{Executor, TaskError, TaskHandle};
 use std::any::Any;
 use std::collections::HashMap;
 use std::future::Future;
-#[cfg(feature = "hot_code_loading")]
+#[cfg(all(feature = "hot_code_loading", unix))]
 use std::path::Path;
-#[cfg(feature = "hot_code_loading")]
+#[cfg(all(feature = "hot_code_loading", unix))]
 use std::sync::Mutex as StdMutex;
 use std::sync::{
     Arc, RwLock,
@@ -33,7 +33,7 @@ pub(crate) enum MessageEnvelope {
     Request {
         _request_id: u64,
         payload: Box<dyn Any + Send>,
-        reply_sender: crossbeam_channel::Sender<Box<dyn Any + Send>>,
+        reply_sender: crate::channel::Sender<Box<dyn Any + Send>>,
     },
 }
 
@@ -42,7 +42,7 @@ pub(crate) enum MessageEnvelope {
 #[derive(Debug)]
 pub struct RequestHandle {
     id: u64,
-    receiver: crossbeam_channel::Receiver<Box<dyn Any + Send>>,
+    receiver: crate::channel::Receiver<Box<dyn Any + Send>>,
 }
 
 impl RequestHandle {
@@ -97,7 +97,7 @@ pub struct Runtime {
     timers: TimerService,
     tasks: Executor,
     actors: Arc<RwLock<HashMap<ActorId, ActorInfo>>>,
-    senders: Arc<RwLock<HashMap<ActorId, crossbeam_channel::Sender<MessageEnvelope>>>>,
+    senders: Arc<RwLock<HashMap<ActorId, crate::channel::Sender<MessageEnvelope>>>>,
     request_counter: AtomicU64,
     stop: Arc<AtomicBool>,
     mailbox_capacity: usize,
@@ -105,14 +105,14 @@ pub struct Runtime {
     /// Number of actor loops still running.
     pending_actors: Arc<AtomicUsize>,
     /// Hot code loading: tracks versions and vtables for dynamic actors.
-    #[cfg(feature = "hot_code_loading")]
+    #[cfg(all(feature = "hot_code_loading", unix))]
     code_manager: Arc<StdMutex<CodeManager>>,
     /// Factory for spawning versioned actors.
-    #[cfg(feature = "hot_code_loading")]
+    #[cfg(all(feature = "hot_code_loading", unix))]
     factory: Option<ActorFactory>,
     /// Channel for actor-initiated child spawns (Pattern 2).
-    #[cfg(feature = "hot_code_loading")]
-    spawn_request_tx: Option<crossbeam_channel::Sender<SpawnRequest>>,
+    #[cfg(all(feature = "hot_code_loading", unix))]
+    spawn_request_tx: Option<crate::channel::Sender<SpawnRequest>>,
 }
 
 impl Runtime {
@@ -131,10 +131,10 @@ impl Runtime {
         let timers = TimerService::new(senders.clone());
         let tasks = Executor::new(config.async_workers);
 
-        #[cfg(feature = "hot_code_loading")]
+        #[cfg(all(feature = "hot_code_loading", unix))]
         let code_manager = Arc::new(StdMutex::new(CodeManager::new()));
 
-        #[cfg(feature = "hot_code_loading")]
+        #[cfg(all(feature = "hot_code_loading", unix))]
         let (mut spawn_listener, spawn_request_tx) = SpawnListener::new(
             code_manager.clone(),
             senders.clone(),
@@ -144,7 +144,7 @@ impl Runtime {
         let stop = Arc::new(AtomicBool::new(false));
         let pending_actors = Arc::new(AtomicUsize::new(0));
 
-        #[cfg(feature = "hot_code_loading")]
+        #[cfg(all(feature = "hot_code_loading", unix))]
         {
             spawn_listener.set_stop(stop.clone());
             spawn_listener.set_pending(pending_actors.clone());
@@ -162,9 +162,9 @@ impl Runtime {
             mailbox_capacity: config.mailbox_capacity,
             shutdown_timeout: config.shutdown_timeout,
             pending_actors: pending_actors.clone(),
-            #[cfg(feature = "hot_code_loading")]
+            #[cfg(all(feature = "hot_code_loading", unix))]
             code_manager: code_manager.clone(),
-            #[cfg(feature = "hot_code_loading")]
+            #[cfg(all(feature = "hot_code_loading", unix))]
             factory: Some(ActorFactory::new(
                 code_manager,
                 RuntimeSender {
@@ -172,11 +172,11 @@ impl Runtime {
                     request_counter: Arc::new(AtomicU64::new(0)),
                 },
             )),
-            #[cfg(feature = "hot_code_loading")]
+            #[cfg(all(feature = "hot_code_loading", unix))]
             spawn_request_tx: Some(spawn_request_tx),
         };
 
-        #[cfg(feature = "hot_code_loading")]
+        #[cfg(all(feature = "hot_code_loading", unix))]
         {
             spawn_listener.set_actors(runtime.actors.clone());
             spawn_listener.spawn_listener_thread();
@@ -206,7 +206,7 @@ impl Runtime {
             .map_err(|_| RuntimeError::RuntimeStopped)?
             .insert(id, info);
 
-        let (tx, rx) = crossbeam_channel::bounded::<MessageEnvelope>(self.mailbox_capacity);
+        let (tx, rx) = crate::channel::bounded::<MessageEnvelope>(self.mailbox_capacity);
 
         self.senders
             .write()
@@ -216,7 +216,7 @@ impl Runtime {
         let mut ctx = ActorContext::new(id, tx);
         ctx.set_senders(self.senders.clone());
         ctx.set_timer_handle(self.timers.handle());
-        #[cfg(feature = "hot_code_loading")]
+        #[cfg(all(feature = "hot_code_loading", unix))]
         {
             if let Some(ref spawn_tx) = self.spawn_request_tx {
                 ctx.set_spawn_child_req_tx(spawn_tx.clone());
@@ -230,10 +230,9 @@ impl Runtime {
         let pending_actors = self.pending_actors.clone();
         pending_actors.fetch_add(1, Ordering::SeqCst);
 
-        tracing::info!(actor_id = %id, "spawned actor");
+        crate::log_info!("spawned actor {}", id);
 
         self.scheduler.spawn(move || {
-            let _span = tracing::info_span!("actor_loop", actor_id = %id).entered();
             loop {
                 if stop.load(Ordering::Relaxed) {
                     match rx.try_recv() {
@@ -259,7 +258,7 @@ impl Runtime {
                             continue;
                         }
                         Err(_) => {
-                            tracing::info!(actor_id = %id, "actor stopped");
+                            crate::log_info!("actor stopped {}", id);
                             pending_actors.fetch_sub(1, Ordering::SeqCst);
                             break;
                         }
@@ -270,7 +269,7 @@ impl Runtime {
                         match envelope {
                             MessageEnvelope::Message(msg) => {
                                 if let Ok(msg) = msg.downcast::<A::Message>() {
-                                    tracing::trace!(actor_id = %id, "handling message");
+                                    crate::log_trace!("handling message for actor {}", id);
                                     ctx.set_reply_sender(None);
                                     let _ = actor.handle(*msg, &mut ctx);
                                 }
@@ -281,7 +280,7 @@ impl Runtime {
                                 ..
                             } => {
                                 if let Ok(msg) = payload.downcast::<A::Message>() {
-                                    tracing::trace!(actor_id = %id, "handling request");
+                                    crate::log_trace!("handling request for actor {}", id);
                                     ctx.set_reply_sender(Some(reply_sender));
                                     let _ = actor.handle(*msg, &mut ctx);
                                 }
@@ -292,11 +291,11 @@ impl Runtime {
                             std::thread::yield_now();
                         }
                     }
-                    Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                    Err(crate::channel::RecvTimeoutError::Timeout) => {
                         reductions.reset();
                         continue;
                     }
-                    Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
+                    Err(crate::channel::RecvTimeoutError::Disconnected) => {
                         pending_actors.fetch_sub(1, Ordering::SeqCst);
                         break;
                     }
@@ -309,7 +308,7 @@ impl Runtime {
 
     /// Send a fire-and-forget message to an actor (non-blocking).
     pub fn send<M: Send + 'static>(&self, target: ActorId, message: M) -> Result<(), RuntimeError> {
-        tracing::debug!(target_id = %target, "send");
+        crate::log_debug!("send to {}", target);
         let senders = self
             .senders
             .read()
@@ -320,8 +319,8 @@ impl Runtime {
         sender
             .try_send(MessageEnvelope::Message(Box::new(message)))
             .map_err(|e| match e {
-                crossbeam_channel::TrySendError::Full(_) => RuntimeError::MailboxFull(target),
-                crossbeam_channel::TrySendError::Disconnected(_) => RuntimeError::RuntimeStopped,
+                crate::channel::TrySendError::Full(_) => RuntimeError::MailboxFull(target),
+                crate::channel::TrySendError::Disconnected(_) => RuntimeError::RuntimeStopped,
             })
     }
 
@@ -331,7 +330,7 @@ impl Runtime {
         target: ActorId,
         message: M,
     ) -> Result<(), RuntimeError> {
-        tracing::debug!(target_id = %target, "send_blocking");
+        crate::log_debug!("send_blocking to {}", target);
         let senders = self
             .senders
             .read()
@@ -351,8 +350,8 @@ impl Runtime {
         message: M,
     ) -> Result<RequestHandle, RuntimeError> {
         let request_id = self.request_counter.fetch_add(1, Ordering::Relaxed);
-        tracing::debug!(target_id = %target, request_id, "request");
-        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+        crate::log_debug!("request to {} (request_id={})", target, request_id);
+        let (reply_tx, reply_rx) = crate::channel::bounded(1);
 
         let senders = self
             .senders
@@ -369,8 +368,8 @@ impl Runtime {
                 reply_sender: reply_tx,
             })
             .map_err(|e| match e {
-                crossbeam_channel::TrySendError::Full(_) => RuntimeError::MailboxFull(target),
-                crossbeam_channel::TrySendError::Disconnected(_) => RuntimeError::RuntimeStopped,
+                crate::channel::TrySendError::Full(_) => RuntimeError::MailboxFull(target),
+                crate::channel::TrySendError::Disconnected(_) => RuntimeError::RuntimeStopped,
             })?;
 
         Ok(RequestHandle {
@@ -573,9 +572,9 @@ impl Runtime {
             std::thread::sleep(Duration::from_millis(10));
         }
 
-        tracing::info!(
-            timeout_ms = self.shutdown_timeout.as_millis() as u64,
-            "runtime shutdown"
+        crate::log_info!(
+            "runtime shutdown (timeout_ms={})",
+            self.shutdown_timeout.as_millis()
         );
 
         self.senders
@@ -598,7 +597,7 @@ impl Runtime {
     // Hot Code Loading (feature-gated)
     // ========================================================================
 
-    #[cfg(feature = "hot_code_loading")]
+    #[cfg(all(feature = "hot_code_loading", unix))]
     #[cfg_attr(docsrs, doc(cfg(feature = "hot_code_loading")))]
     /// Load a new version of an actor module from a dynamic library.
     ///
@@ -624,11 +623,11 @@ impl Runtime {
             }
         };
 
-        tracing::info!(?result, "hot code load complete");
+        crate::log_info!("hot code load complete: {:?}", result);
         Ok(result)
     }
 
-    #[cfg(feature = "hot_code_loading")]
+    #[cfg(all(feature = "hot_code_loading", unix))]
     #[cfg_attr(docsrs, doc(cfg(feature = "hot_code_loading")))]
     /// Get the current version of a module.
     pub fn module_version(&self, module_name: &str) -> Option<String> {
@@ -636,7 +635,7 @@ impl Runtime {
         cm.current_version(module_name)
     }
 
-    #[cfg(feature = "hot_code_loading")]
+    #[cfg(all(feature = "hot_code_loading", unix))]
     #[cfg_attr(docsrs, doc(cfg(feature = "hot_code_loading")))]
     /// List all loaded versions for a module.
     pub fn module_versions(&self, module_name: &str) -> Vec<String> {
@@ -644,7 +643,7 @@ impl Runtime {
         cm.list_versions(module_name)
     }
 
-    #[cfg(feature = "hot_code_loading")]
+    #[cfg(all(feature = "hot_code_loading", unix))]
     #[cfg_attr(docsrs, doc(cfg(feature = "hot_code_loading")))]
     /// Get a reference to the actor factory for this runtime.
     pub fn actor_factory(&self) -> &ActorFactory {
@@ -714,7 +713,7 @@ pub struct RuntimeStats {
 #[must_use]
 #[derive(Clone)]
 pub struct RuntimeSender {
-    pub(crate) senders: Arc<RwLock<HashMap<ActorId, crossbeam_channel::Sender<MessageEnvelope>>>>,
+    pub(crate) senders: Arc<RwLock<HashMap<ActorId, crate::channel::Sender<MessageEnvelope>>>>,
     pub(crate) request_counter: Arc<AtomicU64>,
 }
 
@@ -731,8 +730,8 @@ impl RuntimeSender {
         sender
             .try_send(MessageEnvelope::Message(Box::new(message)))
             .map_err(|e| match e {
-                crossbeam_channel::TrySendError::Full(_) => RuntimeError::MailboxFull(target),
-                crossbeam_channel::TrySendError::Disconnected(_) => RuntimeError::RuntimeStopped,
+                crate::channel::TrySendError::Full(_) => RuntimeError::MailboxFull(target),
+                crate::channel::TrySendError::Disconnected(_) => RuntimeError::RuntimeStopped,
             })
     }
 
@@ -745,7 +744,7 @@ impl RuntimeSender {
         let request_id = self
             .request_counter
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+        let (reply_tx, reply_rx) = crate::channel::bounded(1);
 
         let senders = self
             .senders
@@ -762,8 +761,8 @@ impl RuntimeSender {
                 reply_sender: reply_tx,
             })
             .map_err(|e| match e {
-                crossbeam_channel::TrySendError::Full(_) => RuntimeError::MailboxFull(target),
-                crossbeam_channel::TrySendError::Disconnected(_) => RuntimeError::RuntimeStopped,
+                crate::channel::TrySendError::Full(_) => RuntimeError::MailboxFull(target),
+                crate::channel::TrySendError::Disconnected(_) => RuntimeError::RuntimeStopped,
             })?;
 
         Ok(RequestHandle {

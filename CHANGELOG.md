@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-02
+
+### Changed (breaking)
+
+- **Zero third-party dependencies.** `runact` and `runact-web` now use only
+  `std` and in-tree code. Removed `crossbeam-channel`, `libc`, `serde`,
+  `tracing`, `thiserror`, `sha1`, `base64`, `libloading`, `criterion` and
+  `tracing-subscriber`.
+- **Channels** — new `runact::channel` MPMC queue (`bounded`/`unbounded`,
+  `Sender`, `Receiver`, `try_send`, `recv_timeout`). Public `WorkerResponder`
+  and `ComputeScheduler::sender` use it.
+- **Logging** — `tracing` replaced by `runact::log` and `log_*!` macros,
+  configured with `RUNACT_LOG`. Logging is off by default.
+- **Networking** — the Linux `epoll` reactor was removed; `net::tcp_api` uses
+  portable blocking `std::net` sockets. `runact::net::reactor` is gone.
+- **Serialization** — `ActorId` no longer derives `Serialize`/`Deserialize`.
+- **Hot code loading** — `libloading` replaced by in-tree `dlopen` FFI; the
+  feature is Unix-only and remains opt-in.
+- **WebSocket handshake** — in-tree SHA-1 and base64 replace `sha1`/`base64`.
+- **Benchmarks** — the criterion bench was removed. `runact` 2.0.0,
+  `runact-web` 0.4.0.
+- Includes the 1.4.0 runtime hardening: wake-aware cancellation, awaitable
+  `TaskHandle`, `RuntimeHandle`, `drain_tasks`, configurable `async_workers`,
+  and the single timer driver.
+
 ## [1.3.3] - 2026-11-18
 
 ### Changed

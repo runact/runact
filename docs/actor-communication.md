@@ -256,7 +256,7 @@ In Runact, `Runtime::request` assigns a unique `request_id` (via an `AtomicU64` 
 
 ```rust
 let request_id = self.request_counter.fetch_add(1, Ordering::Relaxed);
-let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+let (reply_tx, reply_rx) = crate::channel::bounded(1);
 ```
 
 The reply is sent back via `ctx.reply(message)`, which writes to the reply channel. The `RequestHandle` wraps the receiver.
@@ -703,7 +703,7 @@ Restart / Stop / Escalate
 
 This becomes important for editor services and supervised processes.
 
-The runtime tracks `ActorInfo` with `mailbox_depth` and logs lifecycle events via `tracing`.
+The runtime tracks `ActorInfo` with `mailbox_depth` and logs lifecycle events via `runact::log`.
 
 ---
 

@@ -4,6 +4,7 @@ HTTP/WebSocket layer for the [Runact](https://crates.io/crates/runact) actor run
 
 ## Features
 
+- **Zero third-party dependencies** (in-tree SHA-1/base64)
 - **HTTP/1.1** request parsing, response construction, headers
 - **Router** with path parameters (`:id`) and middleware chains
 - **WebSocket** (RFC 6455): frame parsing/encoding, handshake validation, ping/pong heartbeats, message fragmentation/reassembly, TCP bridge adapter, echo/chat/agent server examples
@@ -14,10 +15,8 @@ HTTP/WebSocket layer for the [Runact](https://crates.io/crates/runact) actor run
 
 ```toml
 [dependencies]
-runact = "1.3"
-runact-web = "0.3"
-sha1 = "0.10"
-base64 = "0.22"
+runact = "2.0"
+runact-web = "0.4"
 ```
 
 ### WebSocket Echo Server

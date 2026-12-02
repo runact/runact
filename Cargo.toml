@@ -3,7 +3,7 @@ members = ["runact-web"]
 
 [package]
 name = "runact"
-version = "1.4.0"
+version = "2.0.0"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
@@ -15,20 +15,7 @@ readme = "README.md"
 
 [features]
 default = []
-hot_code_loading = ["dep:libloading"]
+hot_code_loading = []
 
+# runact intentionally has no third-party dependencies.
 [dependencies]
-crossbeam-channel = "0.5"
-libc = "0.2"
-serde = { version = "1", features = ["derive"] }
-tracing = "0.1"
-thiserror = "1"
-libloading = { version = "0.8", optional = true }
-
-[dev-dependencies]
-tracing-subscriber = "0.3"
-criterion = { version = "0.5", features = ["html_reports"] }
-
-[[bench]]
-name = "runact_bench"
-harness = false

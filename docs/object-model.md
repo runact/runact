@@ -17,7 +17,7 @@ pub struct ActorId(u64);
 
 - Created at spawn time
 - Never reused within a runtime instance
-- Serializable for persistence (via `serde`)
+- Opaque identifier; serialization was removed in 2.0
 - Orderable for debugging
 - Display format: `Actor(42)`
 
@@ -28,7 +28,7 @@ Handle to a pending request. Receives the reply asynchronously.
 ```rust
 pub struct RequestHandle {
     id: u64,
-    receiver: crossbeam_channel::Receiver<Box<dyn std::any::Any + Send>>,
+    receiver: crate::channel::Receiver<Box<dyn std::any::Any + Send>>,
 }
 ```
 
@@ -62,13 +62,13 @@ pub trait Actor: Send + 'static {
 ```rust
 pub struct ActorContext {
     actor_id: ActorId,
-    _sender: crossbeam_channel::Sender<MessageEnvelope>,
+    _sender: crate::channel::Sender<MessageEnvelope>,
     senders: Option<SenderMap>,
     reply_sender: Option<ReplySender>,
-    compute_sender: Option<crossbeam_channel::Sender<Task>>,
+    compute_sender: Option<crate::channel::Sender<Task>>,
     timer_handle: Option<TimerHandle>,
     #[cfg(feature = "hot_code_loading")]
-    spawn_tx: Option<crossbeam_channel::Sender<SpawnRequest>>,
+    spawn_tx: Option<crate::channel::Sender<SpawnRequest>>,
 }
 ```
 
@@ -142,7 +142,7 @@ pub(crate) enum MessageEnvelope {
     Request {
         _request_id: u64,
         payload: Box<dyn std::any::Any + Send>,
-        reply_sender: crossbeam_channel::Sender<Box<dyn std::any::Any + Send>>,
+        reply_sender: crate::channel::Sender<Box<dyn std::any::Any + Send>>,
     },
 }
 ```
@@ -223,7 +223,7 @@ pub struct ComputeConfig {
 
 ```rust
 pub struct ComputeScheduler {
-    sender: Option<crossbeam_channel::Sender<Task>>,
+    sender: Option<crate::channel::Sender<Task>>,
     handles: Vec<JoinHandle<()>>,
     _config: ComputeConfig,
     stop: Arc<AtomicBool>,
@@ -234,7 +234,7 @@ pub struct ComputeScheduler {
 
 ```rust
 pub struct ComputeHandle<T> {
-    receiver: crossbeam_channel::Receiver<ComputeResult>,
+    receiver: crate::channel::Receiver<ComputeResult>,
     cancelled: Arc<AtomicBool>,
     _phantom: PhantomData<T>,
 }
@@ -439,7 +439,7 @@ pub enum RestartPolicy {
 
 ## Design Principles
 
-1. **No leaked types** — `crossbeam-channel`, `serde`, and `thiserror` types do not appear in public APIs. Internal types are `pub(crate)`.
+1. **No leaked types** — third-party types do not exist; in-tree `channel`, log and error types are the only internals, and implementation-only types stay `pub(crate)`.
 2. **Stable IDs** — `ActorId` and `TimerId` are stable within a runtime instance and never reused.
 3. **Explicit errors** — All fallible operations return typed errors (`RuntimeError`, `ActorError`, `ComputeError`).
 4. **Ownership transfer** — Messages transfer ownership; no shared mutable state by default.

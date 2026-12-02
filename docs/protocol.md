@@ -18,7 +18,7 @@ pub(crate) enum MessageEnvelope {
     Request {
         _request_id: u64,
         payload: Box<dyn std::any::Any + Send>,
-        reply_sender: crossbeam_channel::Sender<Box<dyn std::any::Any + Send>>,
+        reply_sender: crate::channel::Sender<Box<dyn std::any::Any + Send>>,
     },
 }
 ```
@@ -29,7 +29,7 @@ pub(crate) enum MessageEnvelope {
 |-------|------|-------------|
 | `Message` | `Box<dyn Any + Send>` | Fire-and-forget message |
 | `Request.payload` | `Box<dyn Any + Send>` | Request message |
-| `Request.reply_sender` | `crossbeam_channel::Sender` | Oneshot reply channel |
+| `Request.reply_sender` | `crate::channel::Sender` | Oneshot reply channel |
 
 ### Message Types
 
@@ -69,7 +69,7 @@ Each request gets a unique monotonically-increasing ID.
 ### Reply Channel
 
 ```rust
-let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+let (reply_tx, reply_rx) = crate::channel::bounded(1);
 ```
 
 A bounded channel with capacity 1 is used for the reply. This prevents unbounded memory growth.
@@ -79,7 +79,7 @@ A bounded channel with capacity 1 is used for the reply. This prevents unbounded
 ```rust
 pub struct RequestHandle {
     id: u64,
-    receiver: crossbeam_channel::Receiver<Box<dyn std::any::Any + Send>>,
+    receiver: crate::channel::Receiver<Box<dyn std::any::Any + Send>>,
 }
 ```
 

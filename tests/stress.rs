@@ -1,5 +1,3 @@
-#![cfg(any(target_os = "linux", target_os = "android"))]
-
 use runact::net::tcp_api::TcpStream;
 use std::io::{Read, Write};
 use std::net::TcpListener as StdTcpListener;

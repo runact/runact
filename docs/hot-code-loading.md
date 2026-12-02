@@ -129,7 +129,7 @@ let sup_id = runtime.spawn(supervisor).unwrap();
 Submit work with a `WorkerResponder` backed by a channel:
 
 ```rust
-let (tx, rx) = crossbeam_channel::bounded(1);
+let (tx, rx) = crate::channel::bounded(1);
 
 runtime.send(sup_id, WorkerMessage::SubmitWork {
     work: WorkItem { id: 1, payload: MyWork("data".into()) },

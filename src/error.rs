@@ -1,20 +1,29 @@
-use thiserror::Error;
+use std::fmt;
 
 /// Runtime errors.
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RuntimeError {
-    #[error("actor not found: {0}")]
     ActorNotFound(crate::actor::ActorId),
 
-    #[error("mailbox full for actor: {0}")]
     MailboxFull(crate::actor::ActorId),
 
-    #[error("actor already exists: {0}")]
     ActorExists(crate::actor::ActorId),
 
-    #[error("shutdown timeout")]
     ShutdownTimeout,
 
-    #[error("runtime stopped")]
     RuntimeStopped,
 }
+
+impl fmt::Display for RuntimeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ActorNotFound(id) => write!(f, "actor not found: {id}"),
+            Self::MailboxFull(id) => write!(f, "mailbox full for actor: {id}"),
+            Self::ActorExists(id) => write!(f, "actor already exists: {id}"),
+            Self::ShutdownTimeout => f.write_str("shutdown timeout"),
+            Self::RuntimeStopped => f.write_str("runtime stopped"),
+        }
+    }
+}
+
+impl std::error::Error for RuntimeError {}

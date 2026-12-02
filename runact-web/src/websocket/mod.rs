@@ -1,7 +1,8 @@
 pub mod async_ws;
+mod base64;
 pub mod connection;
 pub mod frame;
-#[cfg(any(target_os = "linux", target_os = "android"))]
 pub mod runact_tcp;
 pub mod server;
+mod sha1;
 pub mod upgrade;

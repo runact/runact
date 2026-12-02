@@ -330,3 +330,24 @@ fn test_router_websocket_upgrade_handler() {
     assert_eq!(resp.status, StatusCode::SwitchingProtocols);
     assert_eq!(resp.headers.get("Upgrade").unwrap(), "websocket");
 }
+
+#[test]
+fn dropping_idle_blocking_websocket_does_not_hang() {
+    use runact_web::websocket::runact_tcp::RunactTcpStream;
+    use std::time::Instant;
+
+    let listener = runact::net::tcp_api::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let _client = runact::net::tcp_api::TcpStream::connect(addr).unwrap();
+    let server = listener.accept().unwrap();
+    // This is what WebSocketServer::bind sets; the reader uses it to notice
+    // shutdown instead of blocking forever.
+    server
+        .set_read_timeout(Some(Duration::from_millis(50)))
+        .unwrap();
+
+    let ws = AsyncWebSocket::with_callback(RunactTcpStream(server), |_| {});
+    let started = Instant::now();
+    drop(ws);
+    assert!(started.elapsed() < Duration::from_secs(2));
+}

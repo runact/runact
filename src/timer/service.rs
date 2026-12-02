@@ -104,9 +104,7 @@ impl TimerHandle {
 
 impl TimerService {
     pub(crate) fn new(
-        _senders: Arc<
-            std::sync::RwLock<HashMap<ActorId, crossbeam_channel::Sender<MessageEnvelope>>>,
-        >,
+        _senders: Arc<std::sync::RwLock<HashMap<ActorId, crate::channel::Sender<MessageEnvelope>>>>,
     ) -> Self {
         let timers = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
@@ -128,9 +126,7 @@ impl TimerService {
 
     fn run(
         timers: Arc<Mutex<Vec<TimerEntry>>>,
-        senders: Arc<
-            std::sync::RwLock<HashMap<ActorId, crossbeam_channel::Sender<MessageEnvelope>>>,
-        >,
+        senders: Arc<std::sync::RwLock<HashMap<ActorId, crate::channel::Sender<MessageEnvelope>>>>,
         stop: Arc<AtomicBool>,
     ) {
         loop {

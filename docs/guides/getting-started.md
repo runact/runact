@@ -469,7 +469,7 @@ Processes are automatically killed and waited on when `ProcessHandle` is dropped
 
 ## 11. TCP Networking
 
-Non-blocking TCP with epoll-based reactor (Linux).
+Portable blocking TCP on `std::net`; the WebSocket/HTTP layers run blocking I/O on dedicated threads.
 
 ### TCP Server
 
@@ -609,13 +609,8 @@ println!("Actors: {}, Requests: {}", stats.actor_count, stats.request_count);
 
 Enable logging in your application:
 
-```toml
-[dependencies]
-tracing-subscriber = "0.3"
-```
-
 ```rust
-tracing_subscriber::fmt::init();
+runact::log::init_from_env(); // RUNACT_LOG=error|warn|info|debug|trace
 ```
 
 ---

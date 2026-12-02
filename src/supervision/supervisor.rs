@@ -52,18 +52,14 @@ impl Supervisor {
         match &self.strategy {
             RestartStrategy::OneForOne { max_restarts, .. } => {
                 if *count > *max_restarts {
-                    tracing::error!(
-                        child_id = %child_id,
-                        restart_count = *count,
-                        "Too many restarts, escalating"
+                    crate::log_error!(
+                        "too many restarts for child {} (count={}), escalating",
+                        child_id,
+                        count
                     );
                     false
                 } else {
-                    tracing::warn!(
-                        child_id = %child_id,
-                        restart_count = *count,
-                        "Restarting actor"
-                    );
+                    crate::log_warn!("restarting child {} (count={})", child_id, count);
                     true
                 }
             }

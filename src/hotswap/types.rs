@@ -77,7 +77,7 @@ pub enum WorkerMessage<T, R> {
 
 /// Reply channel for work results.
 pub struct WorkerResponder<R> {
-    pub sender: crossbeam_channel::Sender<Result<R, WorkerError>>,
+    pub sender: crate::channel::Sender<Result<R, WorkerError>>,
 }
 
 impl<R> WorkerResponder<R> {

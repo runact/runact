@@ -11,7 +11,7 @@ reduction system that ensures fair scheduling.
 When you call `runtime.send(id, msg)` or `ctx.send_to(id, msg)`, the
 message is not delivered to the actor immediately. Instead, it is pushed
 onto the target actor's **mailbox** — a FIFO queue backed by a
-`crossbeam_channel::bounded` sender.
+`crate::channel::bounded` sender.
 
 ```
 Sender ──message──► [mailbox: bounded queue] ──► Actor (when scheduled)
@@ -140,11 +140,11 @@ Actor loop wakes (≤10ms later) and calls handle(msg)
 
 ## 6.6 Mailbox Internals
 
-The runtime mailbox is a `crossbeam_channel::bounded` queue created per
+The runtime mailbox is a `crate::channel::bounded` queue created per
 actor in `Runtime::spawn`:
 
 ```rust
-let (tx, rx) = crossbeam_channel::bounded::<MessageEnvelope>(self.mailbox_capacity);
+let (tx, rx) = crate::channel::bounded::<MessageEnvelope>(self.mailbox_capacity);
 ```
 
 Each actor has exactly one mailbox. The `ActorId` →
@@ -153,7 +153,7 @@ Each actor has exactly one mailbox. The `ActorId` →
 ```rust
 // In Runtime
 actors: Arc<RwLock<HashMap<ActorId, ActorInfo>>>,
-senders: Arc<RwLock<HashMap<ActorId, crossbeam_channel::Sender<MessageEnvelope>>>>,
+senders: Arc<RwLock<HashMap<ActorId, crate::channel::Sender<MessageEnvelope>>>>,
 ```
 
 This is how `send` and `send_to` locate the target's mailbox without

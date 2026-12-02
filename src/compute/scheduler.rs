@@ -9,7 +9,7 @@ use std::thread;
 /// catching panics to isolate failures. Each worker checks the task's
 /// cancellation flag before and after execution.
 pub struct ComputeScheduler {
-    sender: Option<crossbeam_channel::Sender<Task>>,
+    sender: Option<crate::channel::Sender<Task>>,
     handles: Vec<thread::JoinHandle<()>>,
     _config: ComputeConfig,
     stop: Arc<AtomicBool>,
@@ -44,7 +44,7 @@ impl ComputeScheduler {
     /// Spawns `max_workers` threads, each running a worker loop that pulls
     /// tasks from a shared channel.
     pub fn new(config: ComputeConfig) -> Result<Self, ComputeError> {
-        let (sender, receiver) = crossbeam_channel::unbounded();
+        let (sender, receiver) = crate::channel::unbounded();
         let mut handles = Vec::with_capacity(config.max_workers);
         let stop = Arc::new(AtomicBool::new(false));
 
@@ -65,7 +65,7 @@ impl ComputeScheduler {
         })
     }
 
-    fn worker_loop(receiver: crossbeam_channel::Receiver<Task>, stop: Arc<AtomicBool>) {
+    fn worker_loop(receiver: crate::channel::Receiver<Task>, stop: Arc<AtomicBool>) {
         loop {
             if stop.load(Ordering::Relaxed) {
                 break;
@@ -102,8 +102,8 @@ impl ComputeScheduler {
 
                     let _ = task.result_sender.send(compute_result);
                 }
-                Err(crossbeam_channel::RecvTimeoutError::Timeout) => continue,
-                Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+                Err(crate::channel::RecvTimeoutError::Timeout) => continue,
+                Err(crate::channel::RecvTimeoutError::Disconnected) => break,
             }
         }
     }
@@ -120,7 +120,7 @@ impl ComputeScheduler {
         F: FnOnce() -> T + Send + 'static,
         T: Send + 'static,
     {
-        let (result_sender, result_receiver) = crossbeam_channel::bounded(1);
+        let (result_sender, result_receiver) = crate::channel::bounded(1);
         let cancelled = Arc::new(AtomicBool::new(false));
 
         let task = Task {
@@ -140,7 +140,7 @@ impl ComputeScheduler {
         }
     }
 
-    pub fn sender(&self) -> Option<crossbeam_channel::Sender<Task>> {
+    pub fn sender(&self) -> Option<crate::channel::Sender<Task>> {
         self.sender.clone()
     }
 

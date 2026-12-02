@@ -8,9 +8,9 @@
 
 use crate::Runtime;
 use crate::actor::{Actor, ActorContext, ActorError, ActorId};
+use crate::channel::{Receiver, Sender, bounded};
 use crate::error::RuntimeError;
 use crate::resource::ResourceHandle;
-use crossbeam_channel::{Receiver, Sender, bounded};
 use std::io::{Read, Write};
 use std::net::TcpStream as StdTcpStream;
 use std::sync::Arc;
@@ -80,10 +80,8 @@ impl NetConnectionHandle {
         self.writer_tx
             .try_send(NetWrite::Data(bytes))
             .map_err(|e| match e {
-                crossbeam_channel::TrySendError::Full(_) => {
-                    RuntimeError::MailboxFull(self.actor_id)
-                }
-                crossbeam_channel::TrySendError::Disconnected(_) => RuntimeError::RuntimeStopped,
+                crate::channel::TrySendError::Full(_) => RuntimeError::MailboxFull(self.actor_id),
+                crate::channel::TrySendError::Disconnected(_) => RuntimeError::RuntimeStopped,
             })
     }
 
@@ -197,10 +195,10 @@ impl NetConnection {
                         let _ = stream.shutdown(std::net::Shutdown::Both);
                         break;
                     }
-                    Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                    Err(crate::channel::RecvTimeoutError::Timeout) => {
                         continue;
                     }
-                    Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
+                    Err(crate::channel::RecvTimeoutError::Disconnected) => {
                         break;
                     }
                 }

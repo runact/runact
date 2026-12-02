@@ -340,7 +340,13 @@ impl AsyncWebSocket {
                         }
                     }
                 }
-                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                Err(ref e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        || e.kind() == std::io::ErrorKind::TimedOut =>
+                {
+                    // A read timeout is how a blocking stream notices
+                    // `shutdown`; it is not a connection error. Yield briefly
+                    // so the writer thread can take the stream lock.
                     thread::sleep(std::time::Duration::from_millis(1));
                     continue;
                 }

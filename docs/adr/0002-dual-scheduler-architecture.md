@@ -54,7 +54,7 @@ Implement two separate schedulers with a typed result channel connecting them.
 ```rust
 pub struct ComputeScheduler {
     pool: ThreadPool,
-    sender: crossbeam_channel::Sender<Task>,
+    sender: crate::channel::Sender<Task>,
     config: ComputeConfig,
 }
 
@@ -191,10 +191,10 @@ impl ComputeScheduler {
         // Try to send - reject if full, never block
         match self.sender.try_send(task) {
             Ok(()) => Ok(ComputeHandle::new(result_receiver)),
-            Err(crossbeam_channel::TrySendError::Full(_)) => {
+            Err(crate::channel::TrySendError::Full(_)) => {
                 Err(ComputeError::QueueFull)
             }
-            Err(crossbeam_channel::TrySendError::Closed(_)) => {
+            Err(crate::channel::TrySendError::Closed(_)) => {
                 Err(ComputeError::SchedulerShutdown)
             }
         }

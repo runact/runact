@@ -18,14 +18,14 @@ impl Actor for CounterActor {
         match msg {
             CounterMessage::_Increment => {
                 self.count += 1;
-                tracing::info!(actor_id = %ctx.actor_id(), count = self.count, "Incremented");
+                runact::log_info!("Incremented actor {} count {}", ctx.actor_id(), self.count);
             }
             CounterMessage::_Decrement => {
                 self.count = self.count.saturating_sub(1);
-                tracing::info!(actor_id = %ctx.actor_id(), count = self.count, "Decremented");
+                runact::log_info!("Decremented actor {} count {}", ctx.actor_id(), self.count);
             }
             CounterMessage::_GetValue => {
-                tracing::info!(actor_id = %ctx.actor_id(), count = self.count, "GetValue");
+                runact::log_info!("GetValue actor {} count {}", ctx.actor_id(), self.count);
             }
         }
         Ok(())
@@ -33,12 +33,9 @@ impl Actor for CounterActor {
 }
 
 fn main() {
-    // Initialize tracing
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
-
-    tracing::info!("Starting Runact runtime");
+    // Optional std-only logging; RUNACT_LOG=info enables it.
+    runact::log::init_from_env();
+    runact::log_info!("Starting Runact runtime");
 
     // Create runtime
     let mut runtime = Runtime::new().expect("Failed to create runtime");
@@ -51,13 +48,13 @@ fn main() {
         .spawn(CounterActor { count: 10 })
         .expect("Failed to spawn actor2");
 
-    tracing::info!(actor1 = %actor1, actor2 = %actor2, "Actors spawned");
+    runact::log_info!("actors spawned: {} {}", actor1, actor2);
 
     // List actors
     let actors = runtime.list_actors().expect("Failed to list actors");
-    tracing::info!(count = actors.len(), "Active actors");
+    runact::log_info!("active actors: {}", actors.len());
 
     // Shutdown
     runtime.shutdown().expect("Failed to shutdown");
-    tracing::info!("Runtime shut down");
+    runact::log_info!("runtime shut down");
 }

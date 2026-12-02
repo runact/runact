@@ -39,7 +39,7 @@ A stable, unique identifier for an actor.
 
 - Created at spawn time
 - Never reused within a runtime instance
-- Serializable (via `serde`)
+- Opaque identifier; serialization was removed in 2.0
 - Orderable (for debugging)
 
 ```rust
@@ -54,13 +54,13 @@ Provided to actor handlers.
 ```rust
 pub struct ActorContext {
     actor_id: ActorId,
-    _sender: crossbeam_channel::Sender<MessageEnvelope>,
+    _sender: crate::channel::Sender<MessageEnvelope>,
     senders: Option<SenderMap>,
     reply_sender: Option<ReplySender>,
-    compute_sender: Option<crossbeam_channel::Sender<Task>>,
+    compute_sender: Option<crate::channel::Sender<Task>>,
     timer_handle: Option<TimerHandle>,
     #[cfg(feature = "hot_code_loading")]
-    spawn_tx: Option<crossbeam_channel::Sender<SpawnRequest>>,
+    spawn_tx: Option<crate::channel::Sender<SpawnRequest>>,
 }
 ```
 
@@ -127,10 +127,10 @@ pub(crate) enum BackpressurePolicy {
 
 ### Mailbox Interface
 
-The actual mailbox used by the runtime is `crossbeam_channel::bounded`:
+The actual mailbox used by the runtime is `crate::channel::bounded`:
 
 ```rust
-let (tx, rx) = crossbeam_channel::bounded::<MessageEnvelope>(self.mailbox_capacity);
+let (tx, rx) = crate::channel::bounded::<MessageEnvelope>(self.mailbox_capacity);
 ```
 
 ### Metrics
@@ -259,7 +259,7 @@ For CPU-intensive tasks that would starve actors.
 
 ```rust
 pub struct ComputeScheduler {
-    sender: Option<crossbeam_channel::Sender<Task>>,
+    sender: Option<crate::channel::Sender<Task>>,
     handles: Vec<JoinHandle<()>>,
     _config: ComputeConfig,
     stop: Arc<AtomicBool>,
@@ -277,7 +277,7 @@ impl ComputeScheduler {
     where
         F: FnOnce() -> T + Send + 'static,
         T: Send + 'static;
-    pub fn sender(&self) -> Option<crossbeam_channel::Sender<Task>>;
+    pub fn sender(&self) -> Option<crate::channel::Sender<Task>>;
     pub fn shutdown(&mut self);
 }
 ```
@@ -288,7 +288,7 @@ impl ComputeScheduler {
 pub struct Task {
     pub id: TaskId,
     pub job: Box<dyn FnOnce() -> Box<dyn Any + Send> + Send>,
-    pub result_sender: crossbeam_channel::Sender<ComputeResult>,
+    pub result_sender: crate::channel::Sender<ComputeResult>,
     pub created_at: Instant,
     pub cancelled: Arc<AtomicBool>,
 }
@@ -310,7 +310,7 @@ pub enum ComputeResult {
 
 ```rust
 pub struct ComputeHandle<T> {
-    receiver: crossbeam_channel::Receiver<ComputeResult>,
+    receiver: crate::channel::Receiver<ComputeResult>,
     cancelled: Arc<AtomicBool>,
     _phantom: PhantomData<T>,
 }
@@ -409,7 +409,7 @@ pub struct Runtime {
     timers: TimerService,
     tasks: Executor,
     actors: Arc<RwLock<HashMap<ActorId, ActorInfo>>>,
-    senders: Arc<RwLock<HashMap<ActorId, crossbeam_channel::Sender<MessageEnvelope>>>>,
+    senders: Arc<RwLock<HashMap<ActorId, crate::channel::Sender<MessageEnvelope>>>>,
     request_counter: AtomicU64,
     stop: Arc<AtomicBool>,
     mailbox_capacity: usize,
@@ -473,7 +473,7 @@ impl RuntimeSender {
 ```rust
 pub struct RequestHandle {
     id: u64,
-    receiver: crossbeam_channel::Receiver<Box<dyn std::any::Any + Send>>,
+    receiver: crate::channel::Receiver<Box<dyn std::any::Any + Send>>,
 }
 
 impl RequestHandle {

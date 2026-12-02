@@ -24,7 +24,7 @@ src/
 ├── hotswap/        # Hot code loading: CodeManager, ActorFactory, DynamicSupervisor,
 │                   # SpawnListener, MigrationRegistry (public, feature `hot_code_loading`)
 ├── mailbox/        # Bounded mailbox + backpressure (private)
-├── net/            # TCP reactor (epoll), TcpListener, TcpStream (public)
+├── net/            # std::net TcpListener/TcpStream (blocking) and actor I/O
 ├── process/        # Process spawning with stdin/stdout/stderr, timeout, cancellation (public)
 ├── resource/       # Capability, ResourceHandle, ResourceRegistry (public)
 ├── runtime.rs      # Runtime, RuntimeConfig, RuntimeStats, RequestHandle (private module)
@@ -63,7 +63,7 @@ runact-web/         # HTTP/WebSocket layer (separate crate, workspace member)
 - **"Done" = full gate green + no scope creep.** Nothing else counts.
 - **No test, no feature.** Every requirement maps to a test that fails first.
 - **Fix the implementation, NEVER the test.** A failing test means the code is wrong.
-- **No new dependencies** (core deps are exactly: `crossbeam-channel`, `libc`, `serde`, `tracing`, `thiserror`, plus the optional `libloading` behind `hot_code_loading`). Any addition needs an explicit architectural justification in the docs first.
+- **No third-party dependencies.** Runact and runact-web use `std` plus in-tree code only. Any dependency addition needs explicit architectural approval.
 - **No Tokio** in core dependencies. Specialized I/O libraries belong to applications, not the crate root.
 - **No type-error suppression** (`as any`/`unsafe`/`.unwrap()` in library code) — this is a `-D warnings` clippy/rustdoc gate anyway.
 - **Do not commit** unless explicitly asked.
@@ -74,10 +74,10 @@ runact-web/         # HTTP/WebSocket layer (separate crate, workspace member)
 ## Conventions
 
 - Follow the architecture: actors are synchronous and cooperative (`fn handle(&mut self, msg, ctx)`); async is for I/O-waiting; compute pool is for CPU. An actor must never occupy a scheduler worker while waiting.
-- Error types via `thiserror`; every public type `#[must_use]`; structured logging via `tracing` (never `println!`/`eprintln!` in library code).
+- Error types implement `Display`/`Error` manually; every public type `#[must_use]`; library logging goes through `crate::log_*!` macros (never `println!`/`eprintln!` directly).
 - Ownership, not `Arc<Mutex<…registry>>` — see `docs/architecture.md` §32 (async plan) / ownership model.
 - Keep the public API small. `Runtime::new/spawn/send/request/shutdown` are the surface; scheduler internals stay private.
-- Benchmarks are criterion in `benches/runact_bench.rs`; run them when perf-affecting changes land. Async runtime perf targets are engineering goals, not guarantees (see `docs/async-runtime.md`).
+- There is no third-party benchmark harness. Measure with a local std-based harness when perf-affecting changes land; async runtime perf targets are engineering goals, not guarantees (see `docs/async-runtime.md`).
 - MSRV 1.85 — do not use language features newer than 1.85 even if the toolchain is newer.
 
 ## Integration Tests (Acceptance Layer)

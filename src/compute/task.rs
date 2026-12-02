@@ -9,7 +9,7 @@ pub struct Task {
     /// The closure to execute on a worker thread.
     pub job: Box<dyn FnOnce() -> Box<dyn std::any::Any + Send> + Send>,
     /// Channel to send the result back to the caller.
-    pub result_sender: crossbeam_channel::Sender<ComputeResult>,
+    pub result_sender: crate::channel::Sender<ComputeResult>,
     /// When the task was created (for timeout tracking).
     pub created_at: Instant,
     /// Cancellation flag — set by [`ComputeHandle::cancel`](crate::compute::ComputeHandle::cancel).

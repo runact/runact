@@ -6,7 +6,7 @@ mod id;
 mod trait_def;
 
 pub use context::ActorContext;
-#[cfg(feature = "hot_code_loading")]
+#[cfg(all(feature = "hot_code_loading", unix))]
 pub use context::SpawnRequest;
 pub use error::ActorError;
 pub use id::ActorId;

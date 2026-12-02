@@ -45,18 +45,18 @@ pub(super) struct TaskCell {
     future: Mutex<Option<ErasedFuture>>,
     /// Delivers [`TaskResult`] to the handle. Held by exactly the cell so a
     /// dropped cell disconnects waiting handles.
-    result_sender: crossbeam_channel::Sender<TaskResult>,
+    result_sender: crate::channel::Sender<TaskResult>,
     /// Runnable-queue sender used by the waker and by a worker re-enqueueing a
     /// task that was woken while running.
-    queue_sender: crossbeam_channel::Sender<Arc<TaskCell>>,
+    queue_sender: crate::channel::Sender<Arc<TaskCell>>,
     /// Wakes futures awaiting the handle (`TaskHandle: Future`). Separate from
-    /// the crossbeam result channel, which has no waker integration.
+    /// the result channel, which has no waker integration.
     completion: Arc<Completion>,
 }
 
 /// Completion signal shared by a [`TaskCell`] and its [`TaskHandle`].
 ///
-/// The result itself travels over the crossbeam channel; this only tells an
+/// The result itself travels over the result channel; this only tells an
 /// awaiting handle that the channel has a terminal result to read. `done` is
 /// set *after* the result is sent, so a handle that observes `done` can always
 /// read the result.
@@ -140,8 +140,8 @@ impl TaskCell {
     pub(super) fn new(
         id: TaskId,
         future: ErasedFuture,
-        result_sender: crossbeam_channel::Sender<TaskResult>,
-        queue_sender: crossbeam_channel::Sender<Arc<TaskCell>>,
+        result_sender: crate::channel::Sender<TaskResult>,
+        queue_sender: crate::channel::Sender<Arc<TaskCell>>,
     ) -> Self {
         Self {
             id,

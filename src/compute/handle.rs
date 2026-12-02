@@ -7,14 +7,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// cancel the task.
 #[must_use]
 pub struct ComputeHandle<T> {
-    receiver: crossbeam_channel::Receiver<ComputeResult>,
+    receiver: crate::channel::Receiver<ComputeResult>,
     cancelled: Arc<AtomicBool>,
     _phantom: PhantomData<T>,
 }
 
 impl<T> ComputeHandle<T> {
     pub(crate) fn new(
-        receiver: crossbeam_channel::Receiver<ComputeResult>,
+        receiver: crate::channel::Receiver<ComputeResult>,
         cancelled: Arc<AtomicBool>,
     ) -> Self {
         Self {
@@ -66,8 +66,8 @@ impl<T> ComputeHandle<T> {
     {
         match self.receiver.try_recv() {
             Ok(result) => Some(Self::map_result(result)),
-            Err(crossbeam_channel::TryRecvError::Empty) => None,
-            Err(crossbeam_channel::TryRecvError::Disconnected) => {
+            Err(crate::channel::TryRecvError::Empty) => None,
+            Err(crate::channel::TryRecvError::Disconnected) => {
                 Some(Err(ComputeError::SchedulerShutdown))
             }
         }
@@ -91,7 +91,7 @@ impl<T> ComputeHandle<T> {
     {
         match self.receiver.recv_timeout(timeout) {
             Ok(result) => Self::map_result(result),
-            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+            Err(crate::channel::RecvTimeoutError::Timeout) => {
                 Err(ComputeError::WorkerPanic("Timeout".to_string()))
             }
             Err(_) => Err(ComputeError::SchedulerShutdown),

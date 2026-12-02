@@ -81,9 +81,8 @@ From `docs/runtime-networking-plan.md` §30:
 
 ## 19.3 Hard Rules (from AGENTS.md)
 
-1. **No new dependencies** (core deps: `crossbeam-channel`, `libc`,
-   `serde`, `tracing`, `thiserror`; optional `libloading` behind
-   `hot_code_loading`).
+1. **No third-party dependencies.** Runact and runact-web use `std` plus
+   in-tree code only. Any addition needs explicit approval.
 
 2. **No Tokio in core.**
 
@@ -94,9 +93,10 @@ From `docs/runtime-networking-plan.md` §30:
 4. **Core public types are `#[must_use]`** where a dropped value would hide
    a bug (e.g. `ActorId`, `Runtime`, handles, configs).
 
-5. **No `println!`/`eprintln!` in library code** — use `tracing`.
+5. **No `println!`/`eprintln!` in library code** — use `crate::log_*!` (the
+   single `eprintln!` sink is `src/log.rs`).
 
-6. **Error types use `thiserror`** (`RuntimeError`, `ActorError`,
+6. **Error types implement `Display`/`Error` manually** (`RuntimeError`, `ActorError`,
    `TaskError`).
 
 7. **MSRV 1.85** — no language features newer than 1.85.

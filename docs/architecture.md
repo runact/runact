@@ -632,7 +632,7 @@ A bounded result channel (capacity 1) is used. The actor calls `ctx.reply()` to 
 ```rust
 pub struct RequestHandle {
     id: u64,
-    receiver: crossbeam_channel::Receiver<Box<dyn std::any::Any + Send>>,
+    receiver: crate::channel::Receiver<Box<dyn std::any::Any + Send>>,
 }
 ```
 
@@ -1019,9 +1019,8 @@ runact/
 │   │   ├── executor.rs      # Executor + worker pool
 │   │   ├── handle.rs        # TaskHandle
 │   │   └── id.rs            # TaskId
-│   ├── net/               # TCP reactor (v1.2.0)
+│   ├── net/               # blocking std::net TCP
 │   │   ├── mod.rs
-│   │   ├── reactor.rs       # Reactor, Interest, Readiness, Event (epoll)
 │   │   ├── tcp_api.rs       # TcpListener, TcpStream
 │   │   └── tcp.rs           # NetConnection actor + reader/writer threads
 │   ├── process/           # Process runtime (v1.2.0)
@@ -1441,20 +1440,17 @@ PaperOS is a major consumer of that foundation.
 
 ## Dependencies
 
-Minimal dependencies, each with a clear architectural reason:
+Runact has **no third-party dependencies**. Everything is `std` or in-tree:
 
-```toml
-[dependencies]
-crossbeam-channel = "0.5"  # Mailboxes and inter-thread communication
-libc = "0.2"               # epoll syscalls for the TCP reactor
-serde = { version = "1", features = ["derive"] }  # Serialization for ActorId
-tracing = "0.1"  # Observability
-thiserror = "1"  # Error handling
-
-[dependencies.libloading]
-version = "0.8"
-optional = true            # Dynamic library loading for `hot_code_loading`
-```
+| Concern | Implementation |
+|---|---|
+| Mailboxes/queues | `src/channel.rs` (Mutex + Condvar MPMC) |
+| Sockets | `std::net` blocking TCP |
+| Logging | `src/log.rs` (`RUNACT_LOG`) |
+| Errors | manual `Display`/`Error` impls |
+| Serialization | none; `ActorId` no longer derives serde |
+| Hot code loading | in-tree `dlopen` FFI (`unix`, optional feature) |
+| SHA-1/base64 | in-tree (`runact-web` WebSocket handshake) |
 
 **No Tokio.** Runact owns its runtime semantics.
 
@@ -1509,7 +1505,7 @@ runact/
 │   ├── task/           # Async task execution (v1.1.0)
 │   ├── timer/
 │   ├── resource/
-│   ├── net/            # TCP reactor, TcpListener, TcpStream (v1.2.0)
+│   ├── net/            # blocking std::net TCP, TcpListener, TcpStream
 │   ├── process/        # Process spawn, stdin/stdout/stderr (v1.2.0)
 │   ├── hotswap/        # Hot code loading, `hot_code_loading` feature (v1.3.0)
 │   └── runtime.rs
@@ -1533,7 +1529,6 @@ runact/
     ├── cancellation.rs
     ├── actor_task_integration.rs
     ├── process_runtime.rs
-    ├── reactor.rs
     ├── tcp_api.rs
     └── stress.rs
 ```

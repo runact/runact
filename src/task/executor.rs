@@ -36,7 +36,7 @@ pub(crate) struct Executor {
 }
 
 struct ExecutorInner {
-    queue: crossbeam_channel::Sender<Arc<TaskCell>>,
+    queue: crate::channel::Sender<Arc<TaskCell>>,
     registry: Arc<Registry>,
     handles: Mutex<Vec<std::thread::JoinHandle<()>>>,
     accept: Arc<AtomicBool>,
@@ -57,7 +57,7 @@ impl Executor {
         }
         .max(1);
 
-        let (queue, receiver) = crossbeam_channel::unbounded();
+        let (queue, receiver) = crate::channel::unbounded();
         let registry = Arc::new(Registry::default());
         let accept = Arc::new(AtomicBool::new(true));
 
@@ -95,7 +95,7 @@ impl Executor {
         T: Send + 'static,
     {
         let id = TaskId::new();
-        let (result_tx, result_rx) = crossbeam_channel::bounded(1);
+        let (result_tx, result_rx) = crate::channel::bounded(1);
 
         // Type-erase the output: the cell is non-generic, the handle knows T.
         let erased: ErasedFuture =
@@ -221,7 +221,7 @@ impl Executor {
     }
 
     fn worker_loop(
-        receiver: crossbeam_channel::Receiver<Arc<TaskCell>>,
+        receiver: crate::channel::Receiver<Arc<TaskCell>>,
         registry: Arc<Registry>,
         accept: Arc<AtomicBool>,
     ) {
@@ -239,8 +239,8 @@ impl Executor {
                         registry.drained.notify_all();
                     }
                 }
-                Err(crossbeam_channel::RecvTimeoutError::Timeout) => continue,
-                Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+                Err(crate::channel::RecvTimeoutError::Timeout) => continue,
+                Err(crate::channel::RecvTimeoutError::Disconnected) => break,
             }
         }
     }

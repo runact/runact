@@ -1,5 +1,3 @@
-#![cfg(any(target_os = "linux", target_os = "android"))]
-
 use runact::net::tcp_api::{TcpListener, TcpStream};
 use std::io::{Read, Write};
 
@@ -118,13 +116,16 @@ fn test_tcp_stream_shutdown() {
     let addr = listener.local_addr().unwrap();
 
     let mut stream = TcpStream::connect(addr).expect("connect");
-    let (_client, _addr) = listener.accept().expect("accept");
+    let (client, _addr) = listener.accept().expect("accept");
 
     stream.write_all(b"data").expect("write");
     stream
         .shutdown(std::net::Shutdown::Write)
         .expect("shutdown");
 
+    // Blocking sockets: close the peer so the read observes EOF instead of
+    // waiting for data forever.
+    drop(client);
     let mut buf = [0u8; 1];
     let result = stream.read(&mut buf);
     assert!(result.is_err() || result.unwrap() == 0);

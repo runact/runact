@@ -1,7 +1,3 @@
-#![cfg_attr(
-    not(any(target_os = "linux", target_os = "android")),
-    allow(dead_code, unused_imports, unused_variables)
-)]
 //! AI agent server example.
 //!
 //! A WebSocket server that accepts agent sessions. Each client connection
@@ -35,7 +31,6 @@ use runact::Runtime;
 use runact::actor::{Actor, ActorContext, ActorError, ActorId};
 use runact_web::websocket::async_ws::WebSocketConfig;
 use runact_web::websocket::frame::OpCode;
-#[cfg(any(target_os = "linux", target_os = "android"))]
 use runact_web::websocket::runact_tcp::RunactTcpStream;
 use runact_web::websocket::server::{ServerEvent, WebSocketServer};
 use std::thread;
@@ -99,7 +94,6 @@ impl Actor for AgentActor {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
 fn main() {
     let addr = std::env::var("AGENT_SERVER_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".to_string());
     let listener = runact::net::tcp_api::TcpListener::bind(&addr).expect("bind");
@@ -186,9 +180,4 @@ fn main() {
             }
         });
     }
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
-fn main() {
-    eprintln!("agent_server requires runact::net (Linux/Android epoll)");
 }

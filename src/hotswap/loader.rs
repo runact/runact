@@ -1,56 +1,101 @@
+//! Dynamic library loading without a third-party crate.
+//!
+//! `libloading` was a thin wrapper over the platform loader. This module calls
+//! `dlopen`/`dlsym`/`dlclose` directly on Unix and keeps the same surface for
+//! the hot-code-loading feature. It is `unsafe` at the FFI boundary; the rest
+//! of Runact does not depend on it unless the feature is enabled.
+
 use crate::error::RuntimeError;
 use crate::hotswap::types::ActorVTable;
-use libloading::Library;
-use std::ffi::CStr;
+use std::ffi::{CStr, CString};
+use std::os::raw::{c_char, c_int, c_void};
 use std::path::Path;
 use std::sync::Arc;
 
-/// Wrapper around a dynamically loaded library with safe cleanup.
+const RTLD_NOW: c_int = 2;
+
+unsafe extern "C" {
+    fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    fn dlclose(handle: *mut c_void) -> c_int;
+}
+
+/// Wrapper around a dynamically loaded library with deterministic cleanup.
 pub struct DynamicLibrary {
-    lib: Library,
+    handle: *mut c_void,
     #[allow(dead_code)]
     path: std::path::PathBuf,
 }
 
+// The handle is only used for `dlsym`/`dlclose`, both of which are thread-safe
+// for a library that remains loaded. Access is immutable after `load`.
+unsafe impl Send for DynamicLibrary {}
+unsafe impl Sync for DynamicLibrary {}
+
 impl DynamicLibrary {
+    /// Load a shared library.
     pub fn load(path: &Path) -> Result<Self, RuntimeError> {
-        let lib = unsafe { Library::new(path) }.map_err(|_| RuntimeError::RuntimeStopped)?;
+        let path_string = path.to_string_lossy();
+        let c_path =
+            CString::new(path_string.as_bytes()).map_err(|_| RuntimeError::RuntimeStopped)?;
+        // SAFETY: `c_path` is a valid NUL-terminated path for the duration of
+        // the call; the handle is owned by this struct and closed in `Drop`.
+        let handle = unsafe { dlopen(c_path.as_ptr(), RTLD_NOW) };
+        if handle.is_null() {
+            return Err(RuntimeError::RuntimeStopped);
+        }
         Ok(Self {
-            lib,
+            handle,
             path: path.to_path_buf(),
         })
+    }
+
+    /// Resolve a symbol. `T` must be a function pointer or another pointer-sized
+    /// plain-old-data type.
+    ///
+    /// # Safety
+    ///
+    /// The caller must know the symbol's real signature; resolving an
+    /// incompatible symbol and calling it is undefined behavior.
+    unsafe fn symbol<T: Copy>(&self, name: &[u8]) -> Result<T, RuntimeError> {
+        let c_name = CString::new(name).map_err(|_| RuntimeError::RuntimeStopped)?;
+        let ptr = unsafe { dlsym(self.handle, c_name.as_ptr()) };
+        if ptr.is_null() {
+            return Err(RuntimeError::RuntimeStopped);
+        }
+        Ok(unsafe { std::mem::transmute_copy(&ptr) })
     }
 
     /// Retrieve the vtable symbol exported by the dynamic library.
     pub fn get_vtable(&self) -> Result<ActorVTable, RuntimeError> {
         unsafe {
-            let version_fn: libloading::Symbol<extern "C" fn() -> *const i8> = self
-                .lib
-                .get(b"runact_actor_version")
-                .map_err(|_| RuntimeError::RuntimeStopped)?;
+            let version_fn: extern "C" fn() -> *const i8 = self.symbol(b"runact_actor_version")?;
             let version_ptr = version_fn();
-            let version_cstr = CStr::from_ptr(version_ptr);
-            let version = version_cstr
+            if version_ptr.is_null() {
+                return Err(RuntimeError::RuntimeStopped);
+            }
+            let version = CStr::from_ptr(version_ptr)
                 .to_str()
                 .map_err(|_| RuntimeError::RuntimeStopped)?
                 .to_string();
 
-            let type_name_fn: libloading::Symbol<extern "C" fn() -> *const i8> = self
-                .lib
-                .get(b"runact_actor_type_name")
-                .map_err(|_| RuntimeError::RuntimeStopped)?;
+            let type_name_fn: extern "C" fn() -> *const i8 =
+                self.symbol(b"runact_actor_type_name")?;
             let type_name_ptr = type_name_fn();
-            let type_name_cstr = CStr::from_ptr(type_name_ptr);
-            let type_name = type_name_cstr
+            if type_name_ptr.is_null() {
+                return Err(RuntimeError::RuntimeStopped);
+            }
+            let type_name = CStr::from_ptr(type_name_ptr)
                 .to_str()
                 .map_err(|_| RuntimeError::RuntimeStopped)?
                 .to_string();
 
-            let vtable_ptr_fn: libloading::Symbol<extern "C" fn() -> *const u64> = self
-                .lib
-                .get(b"runact_actor_vtable_ptr")
-                .map_err(|_| RuntimeError::RuntimeStopped)?;
+            let vtable_ptr_fn: extern "C" fn() -> *const u64 =
+                self.symbol(b"runact_actor_vtable_ptr")?;
             let ptr = vtable_ptr_fn() as *const ActorVTable;
+            if ptr.is_null() {
+                return Err(RuntimeError::RuntimeStopped);
+            }
             let vtable = ptr.read();
 
             Ok(ActorVTable {
@@ -68,7 +113,10 @@ impl DynamicLibrary {
 
 impl Drop for DynamicLibrary {
     fn drop(&mut self) {
-        // Library is automatically closed by libloading on drop
+        // SAFETY: `handle` came from `dlopen` and is closed exactly once here.
+        unsafe {
+            dlclose(self.handle);
+        }
     }
 }
 

@@ -43,7 +43,7 @@ pub struct ActorId(u64);
 
 - Created at spawn time
 - Never reused within a runtime instance
-- Serializable (via `serde`)
+- Opaque identifier; serialization was removed in 2.0
 - Orderable (for debugging)
 
 ```rust
@@ -62,10 +62,10 @@ Provided to actor handlers. Gives the actor access to:
 ```rust
 pub struct ActorContext {
     actor_id: ActorId,
-    _sender: crossbeam_channel::Sender<MessageEnvelope>,
+    _sender: crate::channel::Sender<MessageEnvelope>,
     senders: Option<SenderMap>,
     reply_sender: Option<ReplySender>,
-    compute_sender: Option<crossbeam_channel::Sender<Task>>,
+    compute_sender: Option<crate::channel::Sender<Task>>,
     timer_handle: Option<TimerHandle>,
 }
 ```
@@ -106,7 +106,7 @@ spawned → running → stopping → stopped
 - **failed** — Actor crashed or returned error
 - **restarting** — Supervisor is restarting the actor
 
-The runtime logs lifecycle events via `tracing`:
+The runtime logs lifecycle events via `runact::log` (`RUNACT_LOG`):
 
 - `info` — actor spawned, actor stopped
 - `warn` — actor restarted (via supervisor)
