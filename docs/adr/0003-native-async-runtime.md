@@ -44,6 +44,20 @@ Implement a **native Runact executor** that:
 - Timers integrate with the scheduler instead of one-thread-per-timer.
 - The public API stays small: `Runtime::spawn_task`, `Runtime::compute`, `Runtime::sleep`, `Runtime::timeout`, `TaskGroup`, `TaskHandle`, `CancellationToken`.
 
+### Implementation Notes (v1.4.0)
+
+- `CancellationToken::cancelled()` is waker-aware: cancellation wakes every
+  waiter, and children created after cancellation inherit it.
+- `TaskHandle<T>` implements `Future` and has `join()`, so it can be awaited
+  instead of blocking a thread on `recv()`.
+- `RuntimeHandle` provides a clonable `spawn_task` for other threads without
+  borrowing the owning `Runtime`.
+- `Runtime::live_task_count`, `Runtime::drain_tasks`, and
+  `RuntimeConfig::async_workers` make shutdown/oversubscription controllable.
+- `Runtime::sleep`/`Runtime::timeout` are driven by one timer thread and a
+  deadline heap, not one thread per timer, and no longer busy-poll.
+- `net` is compiled only on Linux/Android; other platforms build without it.
+
 ### Implementation Notes (v1.3.3)
 
 The shipped executor matches the decision in outline with these specifics:

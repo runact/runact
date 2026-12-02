@@ -17,6 +17,7 @@ mod error;
 mod executor;
 mod handle;
 mod id;
+pub(crate) mod sleep;
 
 pub use cancellation::{CancellationToken, TaskGroup};
 pub use error::TaskError;

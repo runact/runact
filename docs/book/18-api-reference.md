@@ -47,6 +47,10 @@ impl Runtime {
     where
         F: Future<Output = T> + Send + 'static,
         T: Send + 'static;
+    pub fn handle(&self) -> RuntimeHandle;
+    pub fn live_task_count(&self) -> usize;
+    pub fn async_worker_count(&self) -> usize;
+    pub fn drain_tasks(&self, timeout: Duration) -> usize;
     pub fn sleep(duration: Duration) -> SleepFuture;
     pub fn timeout<F, T>(duration: Duration, future: F) -> TimeoutFuture<F>
     where
@@ -232,6 +236,7 @@ pub struct RuntimeConfig {
     pub compute: ComputeConfig,
     pub mailbox_capacity: usize,      // default: 1000
     pub shutdown_timeout: Duration,   // default: 5s
+    pub async_workers: usize,         // default: 0 (available_parallelism)
 }
 
 pub struct ComputeConfig {
@@ -290,11 +295,26 @@ Key constructor notes:
 ```rust
 pub struct TaskHandle<T> {
     pub fn id(&self) -> TaskId;
+    pub async fn join(self) -> Result<T, TaskError> where T: Clone + 'static;
     pub fn recv(&self) -> Result<T, TaskError> where T: Clone + 'static;
     pub fn try_recv(&self) -> Option<Result<T, TaskError>>
         where T: Clone + 'static;
     pub fn recv_timeout(&self, timeout: Duration) -> Result<T, TaskError>
         where T: Clone + 'static;
+}
+
+// `TaskHandle<T>` also implements `Future<Output = Result<T, TaskError>>`,
+// so `handle.await` is equivalent to `handle.join().await`.
+
+pub struct RuntimeHandle { /* clonable executor handle */ }
+impl RuntimeHandle {
+    pub fn spawn_task<F, T>(&self, future: F) -> Result<TaskHandle<T>, TaskError>
+    where
+        F: Future<Output = T> + Send + 'static,
+        T: Send + 'static;
+    pub fn live_task_count(&self) -> usize;
+    pub fn worker_count(&self) -> usize;
+    pub fn drain_tasks(&self, timeout: Duration) -> usize;
 }
 
 pub struct ComputeHandle<T> {

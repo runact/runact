@@ -39,6 +39,7 @@ pub mod actor;
 pub mod error;
 #[cfg(feature = "hot_code_loading")]
 pub mod hotswap;
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub mod net;
 pub mod process;
 pub mod resource;
@@ -71,8 +72,8 @@ pub use hotswap::{
 
 pub use resource::{Capability, ResourceHandle, ResourceRegistry};
 pub use runtime::{
-    ActorInfo, RequestHandle, Runtime, RuntimeConfig, RuntimeSender, RuntimeStats, SleepFuture,
-    TimeoutFuture,
+    ActorInfo, RequestHandle, Runtime, RuntimeConfig, RuntimeHandle, RuntimeSender, RuntimeStats,
+    SleepFuture, TimeoutFuture,
 };
 pub use scheduler::Scheduler;
 pub use supervision::{ChildSpec, RestartPolicy, RestartStrategy, Supervisor};

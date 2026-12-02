@@ -13,14 +13,12 @@ use std::collections::HashMap;
 use std::future::Future;
 #[cfg(feature = "hot_code_loading")]
 use std::path::Path;
-use std::pin::Pin;
 #[cfg(feature = "hot_code_loading")]
 use std::sync::Mutex as StdMutex;
 use std::sync::{
     Arc, RwLock,
     atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 };
-use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use crate::timer::{TimerId, TimerService};
@@ -131,7 +129,7 @@ impl Runtime {
 
         let senders = Arc::new(RwLock::new(HashMap::new()));
         let timers = TimerService::new(senders.clone());
-        let tasks = Executor::new();
+        let tasks = Executor::new(config.async_workers);
 
         #[cfg(feature = "hot_code_loading")]
         let code_manager = Arc::new(StdMutex::new(CodeManager::new()));
@@ -451,6 +449,36 @@ impl Runtime {
         self.tasks.spawn(future)
     }
 
+    /// A clonable handle for spawning tasks from other threads.
+    ///
+    /// The handle shares the executor but not actor ownership; shutting the
+    /// runtime down makes later `spawn_task` calls fail with
+    /// [`TaskError::ExecutorShutdown`].
+    pub fn handle(&self) -> RuntimeHandle {
+        RuntimeHandle {
+            tasks: self.tasks.clone(),
+        }
+    }
+
+    /// Number of live async tasks registered with the executor.
+    pub fn live_task_count(&self) -> usize {
+        self.tasks.live_task_count()
+    }
+
+    /// Number of async executor worker threads.
+    pub fn async_worker_count(&self) -> usize {
+        self.tasks.worker_count()
+    }
+
+    /// Wait for live async tasks to finish, or until `timeout` elapses.
+    ///
+    /// Returns the number of tasks still live. This complements
+    /// [`shutdown`](Self::shutdown): drain first for graceful shutdown, then
+    /// shut down (which sweeps anything left).
+    pub fn drain_tasks(&self, timeout: Duration) -> usize {
+        self.tasks.drain(timeout)
+    }
+
     /// Sleep for the specified duration within an async task.
     pub fn sleep(duration: Duration) -> SleepFuture {
         SleepFuture::new(duration)
@@ -646,6 +674,12 @@ pub struct RuntimeConfig {
     /// Maximum time to wait during shutdown for actors to drain.
     /// Default: 5 seconds.
     pub shutdown_timeout: Duration,
+    /// Number of async executor workers.
+    ///
+    /// `0` (the default) uses one worker per available parallelism, minimum 1.
+    /// Set this explicitly when the process already has another async runtime
+    /// (for example a Tokio transport) to avoid oversubscribing the CPU.
+    pub async_workers: usize,
 }
 
 impl Default for RuntimeConfig {
@@ -654,6 +688,7 @@ impl Default for RuntimeConfig {
             compute: ComputeConfig::default(),
             mailbox_capacity: 1000,
             shutdown_timeout: Duration::from_secs(5),
+            async_workers: 0,
         }
     }
 }
@@ -736,77 +771,108 @@ impl RuntimeSender {
 }
 
 // ============================================================================
+// RuntimeHandle — clonable task spawner
+// ============================================================================
+
+/// Clonable handle for spawning async tasks from other threads.
+///
+/// It shares the runtime's executor; it does not own actors and cannot shut
+/// the runtime down. After [`Runtime::shutdown`], spawning fails with
+/// [`TaskError::ExecutorShutdown`].
+#[must_use]
+#[derive(Clone)]
+pub struct RuntimeHandle {
+    tasks: Executor,
+}
+
+impl RuntimeHandle {
+    /// Spawn an asynchronous task on the runtime executor.
+    pub fn spawn_task<F, T>(&self, future: F) -> Result<TaskHandle<T>, TaskError>
+    where
+        F: Future<Output = T> + Send + 'static,
+        T: Send + 'static,
+    {
+        self.tasks.spawn(future)
+    }
+
+    /// Number of live async tasks registered with the executor.
+    pub fn live_task_count(&self) -> usize {
+        self.tasks.live_task_count()
+    }
+
+    /// Number of async executor worker threads.
+    pub fn worker_count(&self) -> usize {
+        self.tasks.worker_count()
+    }
+
+    /// Wait for live tasks to finish, or until `timeout` elapses.
+    ///
+    /// Returns the number of tasks still live.
+    pub fn drain_tasks(&self, timeout: Duration) -> usize {
+        self.tasks.drain(timeout)
+    }
+}
+
+// ============================================================================
 // Futures
 // ============================================================================
 
-/// Future that completes after a specified duration.
-#[derive(Debug)]
-pub struct SleepFuture {
-    receiver: crossbeam_channel::Receiver<()>,
-}
+pub use crate::task::sleep::{SleepFuture, TimeoutFuture};
 
-impl SleepFuture {
-    pub fn new(duration: Duration) -> Self {
-        let (tx, rx) = crossbeam_channel::bounded(1);
-        std::thread::spawn(move || {
-            std::thread::sleep(duration);
-            let _ = tx.send(());
+#[cfg(test)]
+mod runtime_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn handle_spawns_from_another_thread() {
+        let runtime = Runtime::new().unwrap();
+        let handle = runtime.handle();
+        let worker = std::thread::spawn(move || {
+            let task = handle.spawn_task(async { 21_u32 * 2 }).unwrap();
+            task.recv_timeout(Duration::from_secs(1)).unwrap()
         });
-        Self { receiver: rx }
+        assert_eq!(worker.join().unwrap(), 42);
+        assert_eq!(runtime.drain_tasks(Duration::from_secs(1)), 0);
     }
-}
 
-impl Future for SleepFuture {
-    type Output = ();
-
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        match self.receiver.try_recv() {
-            Ok(()) => Poll::Ready(()),
-            Err(crossbeam_channel::TryRecvError::Empty) => {
-                cx.waker().wake_by_ref();
-                Poll::Pending
-            }
-            Err(crossbeam_channel::TryRecvError::Disconnected) => Poll::Ready(()),
-        }
+    #[test]
+    fn handle_is_rejected_after_shutdown() {
+        let mut runtime = Runtime::new().unwrap();
+        let handle = runtime.handle();
+        runtime.shutdown().unwrap();
+        assert!(matches!(
+            handle.spawn_task(async { 1_u32 }),
+            Err(TaskError::ExecutorShutdown)
+        ));
     }
-}
 
-/// Future that completes with a timeout.
-#[derive(Debug)]
-pub struct TimeoutFuture<F> {
-    future: F,
-    receiver: crossbeam_channel::Receiver<()>,
-}
-
-impl<F> TimeoutFuture<F> {
-    pub fn new(duration: Duration, future: F) -> Self {
-        let (tx, rx) = crossbeam_channel::bounded(1);
-        std::thread::spawn(move || {
-            std::thread::sleep(duration);
-            let _ = tx.send(());
-        });
-        Self {
-            future,
-            receiver: rx,
-        }
+    #[test]
+    fn configured_async_workers() {
+        let config = RuntimeConfig {
+            async_workers: 2,
+            ..Default::default()
+        };
+        let runtime = Runtime::with_config(config).unwrap();
+        assert_eq!(runtime.async_worker_count(), 2);
     }
-}
 
-impl<F: Future> Future for TimeoutFuture<F> {
-    type Output = Result<F::Output, TaskError>;
+    #[test]
+    fn drain_waits_for_completion() {
+        let runtime = Runtime::new().unwrap();
+        let _task = runtime
+            .spawn_task(async {
+                std::thread::sleep(Duration::from_millis(20));
+            })
+            .unwrap();
+        assert_eq!(runtime.live_task_count(), 1);
+        assert_eq!(runtime.drain_tasks(Duration::from_secs(1)), 0);
+    }
 
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        if let Ok(()) = self.receiver.try_recv() {
-            return Poll::Ready(Err(TaskError::Timeout));
-        }
-        let this = unsafe { self.get_unchecked_mut() };
-        let future = unsafe { Pin::new_unchecked(&mut this.future) };
-        match future.poll(cx) {
-            Poll::Ready(output) => Poll::Ready(Ok(output)),
-            Poll::Pending => {
-                cx.waker().wake_by_ref();
-                Poll::Pending
-            }
-        }
+    #[test]
+    fn drain_times_out_with_pending_task() {
+        let runtime = Runtime::new().unwrap();
+        let _pending = runtime.spawn_task(std::future::pending::<()>()).unwrap();
+        assert_eq!(runtime.drain_tasks(Duration::from_millis(10)), 1);
     }
 }

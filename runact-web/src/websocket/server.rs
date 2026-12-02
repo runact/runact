@@ -11,18 +11,18 @@
 //! use runact_web::websocket::server::WebSocketServer;
 //! use std::net::TcpStream;
 //!
-//! let stream: TcpStream = /* from accept() */
+//! let stream: TcpStream = unimplemented!();
 //! let mut server = WebSocketServer::bind(stream, "/ws").unwrap();
 //! server.accept_with_callback(|writer, event| {
 //!     // handle incoming frames via `event`, reply via `writer`
 //! });
 //! ```
 //!
-//! For connections from the runact TCP runtime, wrap with
-//! [`RunactTcpStream`](crate::websocket::runact_tcp::RunactTcpStream) which
-//! implements `Read` + `Write`:
+//! For connections from the runact TCP runtime (Linux/Android), wrap with
+//! `RunactTcpStream`, which implements `Read` + `Write`. This example is
+//! ignored because `runact::net` is not available on every platform:
 //!
-//! ```no_run
+//! ```ignore
 //! use runact::net::tcp_api::TcpListener;
 //! use runact_web::websocket::runact_tcp::RunactTcpStream;
 //! use runact_web::websocket::server::WebSocketServer;
@@ -299,7 +299,7 @@ where
     /// ```no_run
     /// # use runact_web::websocket::server::{WebSocketServer, ServerEvent};
     /// # use runact_web::websocket::frame::OpCode;
-    /// # let stream: std::net::TcpStream = /* ... */;
+    /// # let stream: std::net::TcpStream = unimplemented!();
     /// # let mut server = WebSocketServer::bind(stream, "/ws").unwrap();
     /// server.accept_with_callback(|writer, event| {
     ///     match event {

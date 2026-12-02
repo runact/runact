@@ -1,3 +1,5 @@
+#![cfg(any(target_os = "linux", target_os = "android"))]
+
 use runact::net::{Interest, Reactor};
 use std::io::Write;
 use std::os::unix::io::AsRawFd;

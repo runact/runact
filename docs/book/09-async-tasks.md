@@ -47,10 +47,22 @@ let result: String = handle.recv().unwrap();
 ```rust
 pub struct TaskHandle<T> {
     pub fn id(&self) -> TaskId;
+    pub async fn join(self) -> Result<T, TaskError> where T: Clone + 'static;
     pub fn recv(&self) -> Result<T, TaskError> where T: Clone + 'static;
     pub fn try_recv(&self) -> Option<Result<T, TaskError>> where T: Clone + 'static;
     pub fn recv_timeout(&self, timeout: Duration) -> Result<T, TaskError> where T: Clone + 'static;
 }
+```
+
+`TaskHandle<T>` also implements `Future<Output = Result<T, TaskError>>`, so
+`handle.await` is equivalent to `handle.join().await`. Awaiting is the correct
+choice inside async code; `recv()` blocks the calling thread.
+
+### await / join — Wait Without Blocking a Worker
+
+```rust
+let handle = runtime.spawn_task(async { 42_u32 }).unwrap();
+let value = handle.await.unwrap();
 ```
 
 ### recv — Block Until Done
@@ -186,7 +198,9 @@ group.cancel(); // cancels every task spawned through the group
 
 Cancellation is **cooperative** — tasks must check their token
 `is_cancelled()` and exit gracefully. Runact does NOT forcibly kill
-threads or futures.
+threads or futures. `CancellationToken::cancelled()` registers a waker, so
+`token.cancelled().await` (or awaiting it in `select!`) resolves promptly when
+the token is cancelled.
 
 > **Note (v1.3.3):** dropping a `TaskGroup` does not cancel its children.
 > Call `group.cancel()` (or cancel the parent token) explicitly.

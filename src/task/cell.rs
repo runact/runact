@@ -7,7 +7,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::task::{Context, Poll, Wake, Waker};
 
 /// The boxed output of an erased task future: the user's value, type-erased so
@@ -49,6 +49,52 @@ pub(super) struct TaskCell {
     /// Runnable-queue sender used by the waker and by a worker re-enqueueing a
     /// task that was woken while running.
     queue_sender: crossbeam_channel::Sender<Arc<TaskCell>>,
+    /// Wakes futures awaiting the handle (`TaskHandle: Future`). Separate from
+    /// the crossbeam result channel, which has no waker integration.
+    completion: Arc<Completion>,
+}
+
+/// Completion signal shared by a [`TaskCell`] and its [`TaskHandle`].
+///
+/// The result itself travels over the crossbeam channel; this only tells an
+/// awaiting handle that the channel has a terminal result to read. `done` is
+/// set *after* the result is sent, so a handle that observes `done` can always
+/// read the result.
+#[derive(Debug, Default)]
+pub(crate) struct Completion {
+    done: AtomicBool,
+    waiters: Mutex<Vec<Waker>>,
+}
+
+impl Completion {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn complete(&self) {
+        if self.done.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let waiters: Vec<Waker> = {
+            let mut waiters = self.waiters.lock().expect("completion mutex poisoned");
+            waiters.drain(..).collect()
+        };
+        for waker in waiters {
+            waker.wake();
+        }
+    }
+
+    /// Register `waker`; returns `true` if completion already happened.
+    pub(crate) fn register(&self, waker: &Waker) -> bool {
+        let mut waiters = self.waiters.lock().expect("completion mutex poisoned");
+        if self.done.load(Ordering::Acquire) {
+            return true;
+        }
+        if !waiters.iter().any(|existing| existing.will_wake(waker)) {
+            waiters.push(waker.clone());
+        }
+        false
+    }
 }
 
 impl TaskCell {
@@ -66,7 +112,13 @@ impl TaskCell {
             future: Mutex::new(Some(future)),
             result_sender,
             queue_sender,
+            completion: Arc::new(Completion::new()),
         }
+    }
+
+    /// Shared completion signal for the task's handle.
+    pub(super) fn completion(&self) -> Arc<Completion> {
+        self.completion.clone()
     }
 
     pub(super) fn id(&self) -> TaskId {
@@ -204,6 +256,7 @@ impl TaskCell {
             ) {
                 Ok(_) => {
                     let _ = self.result_sender.try_send(result);
+                    self.completion.complete();
                     return;
                 }
                 Err(_) => continue,
@@ -231,6 +284,7 @@ impl TaskCell {
             ) {
                 Ok(_) => {
                     let _ = self.result_sender.try_send(TaskResult::Shutdown);
+                    self.completion.complete();
                     return;
                 }
                 Err(_) => continue,
