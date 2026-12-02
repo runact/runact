@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use super::error::TaskError;
 
 struct Entry {
+    deadline: Instant,
     waker: Waker,
 }
 
@@ -47,7 +48,10 @@ impl TimerDriver {
 
     fn run(&self) {
         loop {
-            let mut state = self.state.lock().expect("timer driver mutex poisoned");
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             let now = Instant::now();
 
             // Pop every due entry, skipping stale heap records left by
@@ -77,14 +81,14 @@ impl TimerDriver {
                     drop(
                         self.wake_driver
                             .wait_timeout(state, wait)
-                            .expect("timer driver mutex poisoned while waiting"),
+                            .unwrap_or_else(|poisoned| poisoned.into_inner()),
                     );
                 }
                 None => {
                     drop(
                         self.wake_driver
                             .wait(state)
-                            .expect("timer driver mutex poisoned while waiting"),
+                            .unwrap_or_else(|poisoned| poisoned.into_inner()),
                     );
                 }
             }
@@ -92,10 +96,13 @@ impl TimerDriver {
     }
 
     fn register(&self, deadline: Instant, waker: Waker) -> u64 {
-        let mut state = self.state.lock().expect("timer driver mutex poisoned");
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let id = state.next_id;
         state.next_id += 1;
-        state.entries.insert(id, Entry { waker });
+        state.entries.insert(id, Entry { deadline, waker });
         state.queue.push(Reverse((deadline, id)));
         drop(state);
         self.wake_driver.notify_one();
@@ -103,7 +110,10 @@ impl TimerDriver {
     }
 
     fn update(&self, id: u64, waker: &Waker) {
-        let mut state = self.state.lock().expect("timer driver mutex poisoned");
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(entry) = state.entries.get_mut(&id) {
             if !entry.waker.will_wake(waker) {
                 entry.waker = waker.clone();
@@ -112,28 +122,54 @@ impl TimerDriver {
     }
 
     fn cancel(&self, id: u64) {
-        let mut state = self.state.lock().expect("timer driver mutex poisoned");
-        state.entries.remove(&id);
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let notify = match state.entries.remove(&id) {
+            Some(entry) => match state.queue.peek() {
+                Some(Reverse((next, _))) => entry.deadline <= *next,
+                None => true,
+            },
+            None => false,
+        };
         drop(state);
-        // If this was the earliest deadline, the driver must recompute its
-        // wait. An extra wake is harmless.
-        self.wake_driver.notify_one();
+        // Only the earliest deadline affects the driver's wait. Waking for
+        // every cancellation churns the driver under timeout-heavy load.
+        if notify {
+            self.wake_driver.notify_one();
+        }
     }
 
     #[cfg(test)]
     fn contains(&self, id: u64) -> bool {
         self.state
             .lock()
-            .expect("timer driver mutex poisoned")
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .entries
             .contains_key(&id)
     }
 }
 
+/// Process-lifetime timer driver.
+///
+/// One thread serves every runtime in the process. Lock poisoning is
+/// recovered, so a panic in unrelated code cannot poison timer delivery; the
+/// driver itself is not supervised, so a logic panic in this module would stop
+/// timers for the process. This is deliberately a single global: `Runtime::sleep`
+/// is an associated function and cannot borrow a per-runtime driver.
 static DRIVER: OnceLock<Arc<TimerDriver>> = OnceLock::new();
 
 fn driver() -> &'static Arc<TimerDriver> {
     DRIVER.get_or_init(TimerDriver::start)
+}
+
+/// Saturate absurd durations instead of firing immediately.
+fn deadline_after(duration: Duration) -> Instant {
+    let now = Instant::now();
+    now.checked_add(duration)
+        .or_else(|| now.checked_add(Duration::from_secs(60 * 60 * 24 * 365 * 100)))
+        .unwrap_or(now)
 }
 
 /// Future that completes after a specified duration.
@@ -146,9 +182,7 @@ pub struct SleepFuture {
 impl SleepFuture {
     pub fn new(duration: Duration) -> Self {
         Self {
-            deadline: Instant::now()
-                .checked_add(duration)
-                .unwrap_or_else(Instant::now),
+            deadline: deadline_after(duration),
             registered: None,
         }
     }
@@ -250,6 +284,13 @@ mod tests {
         let mut sleep = SleepFuture::new(Duration::ZERO);
         let mut cx = Context::from_waker(Waker::noop());
         assert!(Pin::new(&mut sleep).poll(&mut cx).is_ready());
+    }
+
+    #[test]
+    fn huge_sleep_does_not_fire_immediately() {
+        let mut sleep = SleepFuture::new(Duration::MAX);
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(Pin::new(&mut sleep).poll(&mut cx).is_pending());
     }
 
     #[test]

@@ -60,15 +60,26 @@ pub(super) struct TaskCell {
 /// awaiting handle that the channel has a terminal result to read. `done` is
 /// set *after* the result is sent, so a handle that observes `done` can always
 /// read the result.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Completion {
     done: AtomicBool,
-    waiters: Mutex<Vec<Waker>>,
+    waiters: Mutex<Vec<Waiter>>,
+    next_waiter_id: AtomicU64,
+}
+
+#[derive(Debug)]
+struct Waiter {
+    id: u64,
+    waker: Waker,
 }
 
 impl Completion {
     pub(crate) fn new() -> Self {
-        Self::default()
+        Self {
+            done: AtomicBool::new(false),
+            waiters: Mutex::new(Vec::new()),
+            next_waiter_id: AtomicU64::new(0),
+        }
     }
 
     pub(crate) fn complete(&self) {
@@ -77,23 +88,51 @@ impl Completion {
         }
         let waiters: Vec<Waker> = {
             let mut waiters = self.waiters.lock().expect("completion mutex poisoned");
-            waiters.drain(..).collect()
+            waiters.drain(..).map(|waiter| waiter.waker).collect()
         };
         for waker in waiters {
             waker.wake();
         }
     }
 
-    /// Register `waker`; returns `true` if completion already happened.
-    pub(crate) fn register(&self, waker: &Waker) -> bool {
+    /// Register `waker`; returns its id, or `None` if completion already
+    /// happened. The caller must keep the id to update or remove the waiter.
+    ///
+    /// Ids matter because the executor creates a fresh waker on every poll:
+    /// `will_wake` cannot deduplicate across polls, so without replacement the
+    /// waiter list would grow once per wake while a handle is awaited.
+    pub(crate) fn register(&self, waker: &Waker) -> Option<u64> {
         let mut waiters = self.waiters.lock().expect("completion mutex poisoned");
         if self.done.load(Ordering::Acquire) {
-            return true;
+            return None;
         }
-        if !waiters.iter().any(|existing| existing.will_wake(waker)) {
-            waiters.push(waker.clone());
+        let id = self.next_waiter_id.fetch_add(1, Ordering::Relaxed);
+        waiters.push(Waiter {
+            id,
+            waker: waker.clone(),
+        });
+        Some(id)
+    }
+
+    /// Replace the waker for an existing waiter, if it is still registered.
+    pub(crate) fn update(&self, id: u64, waker: &Waker) {
+        let mut waiters = self.waiters.lock().expect("completion mutex poisoned");
+        if let Some(waiter) = waiters.iter_mut().find(|waiter| waiter.id == id) {
+            if !waiter.waker.will_wake(waker) {
+                waiter.waker = waker.clone();
+            }
         }
-        false
+    }
+
+    /// Unregister a waiter that was dropped before completion.
+    pub(crate) fn remove(&self, id: u64) {
+        let mut waiters = self.waiters.lock().expect("completion mutex poisoned");
+        waiters.retain(|waiter| waiter.id != id);
+    }
+
+    #[cfg(test)]
+    fn waiter_count(&self) -> usize {
+        self.waiters.lock().unwrap().len()
     }
 }
 
@@ -325,5 +364,59 @@ impl Wake for TaskWaker {
         if let Some(cell) = self.cell.upgrade() {
             cell.wake();
         }
+    }
+}
+
+#[cfg(test)]
+mod completion_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::task::Wake;
+
+    struct CountingWaker(Arc<AtomicUsize>);
+    impl Wake for CountingWaker {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    fn waker(counter: &Arc<AtomicUsize>) -> Waker {
+        Waker::from(Arc::new(CountingWaker(counter.clone())))
+    }
+
+    #[test]
+    fn update_replaces_instead_of_appending() {
+        let completion = Completion::new();
+        let first = Arc::new(AtomicUsize::new(0));
+        let second = Arc::new(AtomicUsize::new(0));
+        let id = completion.register(&waker(&first)).unwrap();
+        for _ in 0..100 {
+            completion.update(id, &waker(&second));
+        }
+        assert_eq!(completion.waiter_count(), 1);
+        completion.complete();
+        assert_eq!(first.load(Ordering::SeqCst), 0);
+        assert_eq!(second.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn register_after_completion_returns_none() {
+        let completion = Completion::new();
+        completion.complete();
+        assert!(
+            completion
+                .register(&waker(&Arc::new(AtomicUsize::new(0))))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn remove_unregisters_waiter() {
+        let completion = Completion::new();
+        let id = completion
+            .register(&waker(&Arc::new(AtomicUsize::new(0))))
+            .unwrap();
+        completion.remove(id);
+        assert_eq!(completion.waiter_count(), 0);
     }
 }

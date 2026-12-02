@@ -140,7 +140,9 @@ impl Executor {
     /// Returns the number of tasks still live. Used by graceful shutdown and
     /// by applications that want to drain background work before exiting.
     pub(crate) fn drain(&self, timeout: Duration) -> usize {
-        let deadline = Instant::now() + timeout;
+        // `Instant + Duration` can overflow for absurd caller-supplied values;
+        // treat that as "no deadline" rather than panicking.
+        let deadline = Instant::now().checked_add(timeout);
         let mut tasks = self
             .inner
             .registry
@@ -148,17 +150,29 @@ impl Executor {
             .lock()
             .expect("task registry mutex poisoned");
         while !tasks.is_empty() {
-            let now = Instant::now();
-            if now >= deadline {
-                break;
+            match deadline {
+                Some(deadline) => {
+                    let now = Instant::now();
+                    if now >= deadline {
+                        break;
+                    }
+                    let (guard, _) = self
+                        .inner
+                        .registry
+                        .drained
+                        .wait_timeout(tasks, deadline - now)
+                        .expect("task registry mutex poisoned while draining");
+                    tasks = guard;
+                }
+                None => {
+                    tasks = self
+                        .inner
+                        .registry
+                        .drained
+                        .wait(tasks)
+                        .expect("task registry mutex poisoned while draining");
+                }
             }
-            let (guard, _) = self
-                .inner
-                .registry
-                .drained
-                .wait_timeout(tasks, deadline - now)
-                .expect("task registry mutex poisoned while draining");
-            tasks = guard;
         }
         tasks.len()
     }
@@ -267,6 +281,13 @@ mod tests {
         assert_eq!(executor.live_task_count(), 1);
         let remaining = executor.drain(Duration::from_millis(20));
         assert_eq!(remaining, 1);
+        executor.shutdown();
+    }
+
+    #[test]
+    fn drain_accepts_huge_timeout() {
+        let executor = Executor::new(1);
+        assert_eq!(executor.drain(Duration::MAX), 0);
         executor.shutdown();
     }
 

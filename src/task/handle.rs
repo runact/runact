@@ -35,6 +35,8 @@ pub struct TaskHandle<T> {
     receiver: crossbeam_channel::Receiver<TaskResult>,
     outcome: Mutex<Option<Result<T, TaskError>>>,
     completion: Arc<Completion>,
+    /// Id of this handle's entry in `completion.waiters`, if registered.
+    waiter_id: Option<u64>,
 }
 
 // The handle never pins its value structurally; it moves results out of a
@@ -52,6 +54,7 @@ impl<T> TaskHandle<T> {
             receiver,
             outcome: Mutex::new(None),
             completion,
+            waiter_id: None,
         }
     }
 
@@ -167,9 +170,18 @@ where
         }
 
         // Register before the final check so a completion racing this poll
-        // either wakes us or is observed below.
-        if this.completion.register(cx.waker()) {
-            return Poll::Ready(this.try_recv().unwrap_or(Err(TaskError::ExecutorShutdown)));
+        // either wakes us or is observed below. The executor produces a fresh
+        // waker per poll, so update the existing entry instead of appending.
+        match this.waiter_id {
+            Some(id) => this.completion.update(id, cx.waker()),
+            None => match this.completion.register(cx.waker()) {
+                Some(id) => this.waiter_id = Some(id),
+                None => {
+                    return Poll::Ready(
+                        this.try_recv().unwrap_or(Err(TaskError::ExecutorShutdown)),
+                    );
+                }
+            },
         }
 
         if let Some(outcome) = this.try_recv() {
@@ -177,6 +189,14 @@ where
         }
 
         Poll::Pending
+    }
+}
+
+impl<T> Drop for TaskHandle<T> {
+    fn drop(&mut self) {
+        if let Some(id) = self.waiter_id.take() {
+            self.completion.remove(id);
+        }
     }
 }
 

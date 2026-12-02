@@ -679,6 +679,9 @@ pub struct RuntimeConfig {
     /// `0` (the default) uses one worker per available parallelism, minimum 1.
     /// Set this explicitly when the process already has another async runtime
     /// (for example a Tokio transport) to avoid oversubscribing the CPU.
+    ///
+    /// Added in 1.4.0: construct `RuntimeConfig` with `..Default::default()`
+    /// so future field additions remain source-compatible.
     pub async_workers: usize,
 }
 
