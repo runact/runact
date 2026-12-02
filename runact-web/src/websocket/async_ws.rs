@@ -483,3 +483,58 @@ fn frame_encoded_size(frame: &Frame) -> usize {
     size += len; // payload
     size
 }
+
+#[cfg(test)]
+mod write_retry_tests {
+    use super::AsyncWebSocket;
+    use std::io::{self, Write};
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, Mutex};
+
+    struct PartialStream {
+        max_per_write: usize,
+        written: Vec<u8>,
+    }
+
+    impl Write for PartialStream {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            let n = buf.len().min(self.max_per_write);
+            self.written.extend_from_slice(&buf[..n]);
+            Ok(n)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn partial_writes_are_retried_without_duplication() {
+        let stream = Arc::new(Mutex::new(Some(PartialStream {
+            max_per_write: 3,
+            written: Vec::new(),
+        })));
+        let shutdown = AtomicBool::new(false);
+        let payload = b"0123456789abcdef";
+        assert!(AsyncWebSocket::write_all_with_shutdown(
+            &stream, payload, &shutdown
+        ));
+        let guard = stream.lock().unwrap();
+        assert_eq!(guard.as_ref().unwrap().written, payload);
+    }
+
+    #[test]
+    fn shutdown_aborts_a_blocked_write() {
+        let stream = Arc::new(Mutex::new(Some(PartialStream {
+            max_per_write: 1,
+            written: Vec::new(),
+        })));
+        let shutdown = AtomicBool::new(true);
+        assert!(!AsyncWebSocket::write_all_with_shutdown(
+            &stream,
+            b"0123456789",
+            &shutdown
+        ));
+        assert!(stream.lock().unwrap().as_ref().unwrap().written.is_empty());
+    }
+}

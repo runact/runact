@@ -108,7 +108,9 @@ impl DynamicLibrary {
             }
             let version = CStr::from_ptr(version_ptr)
                 .to_str()
-                .map_err(|_| RuntimeError::RuntimeStopped)?
+                .map_err(|_| {
+                    RuntimeError::DynamicLoad("runact_actor_version is not valid UTF-8".to_string())
+                })?
                 .to_string();
 
             let type_name_fn: extern "C" fn() -> *const i8 =
@@ -121,7 +123,11 @@ impl DynamicLibrary {
             }
             let type_name = CStr::from_ptr(type_name_ptr)
                 .to_str()
-                .map_err(|_| RuntimeError::RuntimeStopped)?
+                .map_err(|_| {
+                    RuntimeError::DynamicLoad(
+                        "runact_actor_type_name is not valid UTF-8".to_string(),
+                    )
+                })?
                 .to_string();
 
             let vtable_ptr_fn: extern "C" fn() -> *const u64 =

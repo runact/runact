@@ -20,8 +20,10 @@ impl Read for RunactTcpStream {
 
 impl Write for RunactTcpStream {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.write_all(buf)?;
-        Ok(buf.len())
+        // Report partial progress. `write_all_with_shutdown` owns the retry
+        // loop; swallowing a partial write here would duplicate bytes after a
+        // timeout and corrupt the frame.
+        self.0.write(buf)
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -32,6 +34,10 @@ impl Write for RunactTcpStream {
 impl super::server::SetReadTimeout for RunactTcpStream {
     fn set_read_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()> {
         self.0.set_read_timeout(timeout)
+    }
+
+    fn set_write_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()> {
+        self.0.set_write_timeout(timeout)
     }
 }
 
