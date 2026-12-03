@@ -7,6 +7,7 @@ use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
@@ -39,6 +40,22 @@ fn router() -> Router {
     router.route(Method::Get, "/only", |_| {
         response(StatusCode::OK, b"only get".to_vec())
     });
+    router.route(Method::Get, "/slow", |_| {
+        std::thread::sleep(Duration::from_millis(200));
+        response(StatusCode::OK, b"slow".to_vec())
+    });
+    router.route(Method::Get, "/very-slow", |_| {
+        std::thread::sleep(Duration::from_secs(2));
+        response(StatusCode::OK, b"very slow".to_vec())
+    });
+    router.route(Method::Get, "/bad-header", |_| {
+        let mut headers = Headers::new();
+        headers.insert("X-Bad", "ok\r\nInjected: yes");
+        Response {
+            headers,
+            ..response(StatusCode::OK, b"bad".to_vec())
+        }
+    });
     router
 }
 
@@ -50,7 +67,11 @@ struct Running {
 
 impl Running {
     fn start(config: ServerConfig) -> Self {
-        let bound = Server::new(router())
+        Self::start_with_router(router(), config)
+    }
+
+    fn start_with_router(router: Router, config: ServerConfig) -> Self {
+        let bound = Server::new(router)
             .with_config(config)
             .bind("127.0.0.1:0")
             .expect("bind");
@@ -397,4 +418,119 @@ fn duplicate_connection_fields_are_combined() {
     ))
     .expect("parse response");
     assert_eq!(response.headers.get("connection"), Some("close"));
+}
+
+#[test]
+fn shutdown_closes_idle_keep_alive_promptly() {
+    let server = Running::start(ServerConfig::default());
+    let mut stream = server.connect();
+    stream
+        .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .expect("request");
+    let response = read_one_response(&mut stream);
+    assert_eq!(response.status, StatusCode::OK);
+
+    let started = std::time::Instant::now();
+    drop(server);
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+#[test]
+fn shutdown_waits_for_in_flight_request() {
+    let (started_tx, started_rx) = mpsc::channel();
+    let mut router = Router::new();
+    router.route(Method::Get, "/slow", move |_| {
+        let _ = started_tx.send(());
+        std::thread::sleep(Duration::from_millis(200));
+        response(StatusCode::OK, b"slow".to_vec())
+    });
+    let server = Running::start_with_router(
+        router,
+        ServerConfig {
+            drain_timeout: Duration::from_secs(2),
+            ..ServerConfig::default()
+        },
+    );
+
+    let mut client = server.connect();
+    client
+        .write_all(b"GET /slow HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .expect("request");
+    let reader = thread::spawn(move || read_one_response(&mut client));
+
+    started_rx
+        .recv_timeout(Duration::from_secs(1))
+        .expect("handler should start");
+    drop(server);
+
+    let response = reader.join().expect("reader thread");
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.body, b"slow");
+}
+
+#[test]
+fn slow_header_is_timed_out() {
+    let config = ServerConfig {
+        read_timeout: Duration::from_millis(100),
+        ..ServerConfig::default()
+    };
+    let server = Running::start(config);
+    let mut stream = server.connect();
+    stream
+        .write_all(b"GET / HTTP/1.1\r\nHost:")
+        .expect("partial request");
+    let response = read_one_response(&mut stream);
+    assert_eq!(response.status.as_u16(), 408);
+}
+
+#[test]
+fn slow_body_is_timed_out() {
+    let config = ServerConfig {
+        read_timeout: Duration::from_millis(100),
+        ..ServerConfig::default()
+    };
+    let server = Running::start(config);
+    let mut stream = server.connect();
+    stream
+        .write_all(b"POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: 10\r\n\r\n")
+        .expect("headers only");
+    let response = read_one_response(&mut stream);
+    assert_eq!(response.status.as_u16(), 408);
+}
+
+#[test]
+fn invalid_response_header_closes_without_sending() {
+    let server = Running::start(ServerConfig::default());
+    let raw = server.send(&get("/bad-header"));
+    assert!(raw.is_empty(), "response header injection must not be sent");
+}
+
+#[test]
+fn drain_timeout_forces_a_stuck_handler() {
+    let (started_tx, started_rx) = mpsc::channel();
+    let mut router = Router::new();
+    router.route(Method::Get, "/very-slow", move |_| {
+        let _ = started_tx.send(());
+        std::thread::sleep(Duration::from_secs(2));
+        response(StatusCode::OK, b"very slow".to_vec())
+    });
+    let server = Running::start_with_router(
+        router,
+        ServerConfig {
+            drain_timeout: Duration::from_millis(100),
+            ..ServerConfig::default()
+        },
+    );
+
+    let mut client = server.connect();
+    client
+        .write_all(b"GET /very-slow HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .expect("request");
+    started_rx
+        .recv_timeout(Duration::from_secs(1))
+        .expect("handler should start");
+
+    let started = std::time::Instant::now();
+    drop(server);
+    assert!(started.elapsed() < Duration::from_secs(3));
 }

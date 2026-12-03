@@ -18,8 +18,8 @@ use runact_web::response::StatusCode;
 use runact_web::router::Router;
 use std::io::{self, Read};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -76,23 +76,26 @@ impl BoundServer {
         self.serve_with_shutdown(Arc::new(AtomicBool::new(false)))
     }
 
-    /// Serve until `shutdown` becomes true.
+    /// Serve until `shutdown` becomes true, then drain.
     ///
-    /// The listener is polled in non-blocking mode so shutdown is observed
-    /// within a few milliseconds. Active connection threads are detached;
-    /// M0 does not yet drain them.
+    /// Idle keep-alive connections are closed immediately. In-flight requests
+    /// get `drain_timeout`; sockets still active after that are forcibly shut
+    /// down. Finished connection threads are joined.
     pub fn serve_with_shutdown(self, shutdown: Arc<AtomicBool>) -> io::Result<()> {
         self.listener.set_nonblocking(true)?;
-        let active = Arc::new(AtomicUsize::new(0));
+        let state = ServerState::new(self.config.max_connections);
+        let mut handles = Vec::new();
 
         while !shutdown.load(Ordering::Acquire) {
             match self.listener.accept() {
                 Ok((stream, _addr)) => {
                     // The listener is non-blocking; accepted sockets must be
                     // returned to blocking mode for the connection loop.
-                    stream.set_nonblocking(false)?;
+                    if stream.set_nonblocking(false).is_err() {
+                        continue;
+                    }
 
-                    let Some(guard) = try_acquire(&active, self.config.max_connections) else {
+                    let Some((guard, in_flight)) = state.try_acquire(&stream) else {
                         let _ = thread::Builder::new()
                             .name("runact-web-reject".to_string())
                             .spawn(move || reject_overloaded(stream));
@@ -101,15 +104,26 @@ impl BoundServer {
 
                     let router = self.router.clone();
                     let config = self.config.clone();
+                    let connection_shutdown = shutdown.clone();
                     let spawned = thread::Builder::new()
                         .name("runact-web-connection".to_string())
                         .spawn(move || {
-                            let _ = connection::serve(stream, router, config, guard);
+                            let _ = connection::serve(
+                                stream,
+                                router,
+                                config,
+                                guard,
+                                connection_shutdown,
+                                in_flight,
+                            );
                         });
 
-                    if spawned.is_err() {
-                        // The closure (and admission guard) is dropped here;
-                        // the accept loop keeps running.
+                    match spawned {
+                        Ok(handle) => handles.push(handle),
+                        Err(_) => {
+                            // The closure (and admission guard) is dropped
+                            // here; the accept loop keeps running.
+                        }
                     }
                 }
                 Err(ref error) if error.kind() == io::ErrorKind::WouldBlock => {
@@ -120,7 +134,145 @@ impl BoundServer {
             }
         }
 
+        // Stop accepting. Close connections that are not currently executing
+        // a request, then give in-flight work the drain window.
+        state.shutdown_idle();
+        let remaining = state.wait_empty(self.config.drain_timeout);
+        if remaining > 0 {
+            state.force_shutdown();
+            let _ = state.wait_empty(Duration::from_secs(1));
+        }
+        join_finished(handles, Duration::from_secs(1));
+
         Ok(())
+    }
+}
+
+struct ConnectionEntry {
+    stream: TcpStream,
+    in_flight: Arc<AtomicBool>,
+}
+
+struct ServerState {
+    max_connections: usize,
+    active: Mutex<usize>,
+    idle: Condvar,
+    connections: Mutex<std::collections::HashMap<u64, ConnectionEntry>>,
+    next_id: AtomicU64,
+}
+
+impl ServerState {
+    fn new(max_connections: usize) -> Arc<Self> {
+        Arc::new(Self {
+            max_connections,
+            active: Mutex::new(0),
+            idle: Condvar::new(),
+            connections: Mutex::new(std::collections::HashMap::new()),
+            next_id: AtomicU64::new(0),
+        })
+    }
+
+    fn try_acquire(
+        self: &Arc<Self>,
+        stream: &TcpStream,
+    ) -> Option<(ConnectionGuard, Arc<AtomicBool>)> {
+        let registered = stream.try_clone().ok()?;
+
+        {
+            let mut active = self
+                .active
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if self.max_connections != 0 && *active >= self.max_connections {
+                return None;
+            }
+            *active += 1;
+        }
+
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let in_flight = Arc::new(AtomicBool::new(false));
+        self.connections
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(
+                id,
+                ConnectionEntry {
+                    stream: registered,
+                    in_flight: in_flight.clone(),
+                },
+            );
+
+        Some((
+            ConnectionGuard {
+                state: self.clone(),
+                id,
+            },
+            in_flight,
+        ))
+    }
+
+    fn shutdown_idle(&self) {
+        let connections = self
+            .connections
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for entry in connections.values() {
+            if !entry.in_flight.load(Ordering::Acquire) {
+                let _ = entry.stream.shutdown(Shutdown::Both);
+            }
+        }
+    }
+
+    fn force_shutdown(&self) {
+        let connections = self
+            .connections
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for entry in connections.values() {
+            let _ = entry.stream.shutdown(Shutdown::Both);
+        }
+    }
+
+    fn wait_empty(&self, timeout: Duration) -> usize {
+        let deadline = Instant::now().checked_add(timeout);
+        let mut active = self
+            .active
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        while *active > 0 {
+            match deadline {
+                Some(deadline) => {
+                    let now = Instant::now();
+                    if now >= deadline {
+                        break;
+                    }
+                    let (next, _) = self
+                        .idle
+                        .wait_timeout(active, deadline - now)
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    active = next;
+                }
+                None => {
+                    active = self
+                        .idle
+                        .wait(active)
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                }
+            }
+        }
+        *active
+    }
+}
+
+fn join_finished(handles: Vec<std::thread::JoinHandle<()>>, grace: Duration) {
+    let deadline = Instant::now() + grace;
+    for handle in handles {
+        while !handle.is_finished() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(1));
+        }
+        if handle.is_finished() {
+            let _ = handle.join();
+        }
     }
 }
 
@@ -160,40 +312,23 @@ fn reject_overloaded(mut stream: TcpStream) {
 }
 
 pub(crate) struct ConnectionGuard {
-    active: Arc<AtomicUsize>,
+    state: Arc<ServerState>,
+    id: u64,
 }
 
 impl Drop for ConnectionGuard {
     fn drop(&mut self) {
-        self.active.fetch_sub(1, Ordering::AcqRel);
-    }
-}
-
-fn try_acquire(active: &Arc<AtomicUsize>, max: usize) -> Option<ConnectionGuard> {
-    if max == 0 {
-        active.fetch_add(1, Ordering::AcqRel);
-        return Some(ConnectionGuard {
-            active: active.clone(),
-        });
-    }
-
-    let mut current = active.load(Ordering::Acquire);
-    loop {
-        if current >= max {
-            return None;
-        }
-        match active.compare_exchange_weak(
-            current,
-            current + 1,
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        ) {
-            Ok(_) => {
-                return Some(ConnectionGuard {
-                    active: active.clone(),
-                });
-            }
-            Err(actual) => current = actual,
-        }
+        self.state
+            .connections
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&self.id);
+        let mut active = self
+            .state
+            .active
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *active -= 1;
+        self.state.idle.notify_all();
     }
 }

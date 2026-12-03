@@ -3,8 +3,8 @@
 A **minimal blocking HTTP/1.1 server** built on `runact-web` types and routing.
 No hyper, no Tokio.
 
-**Status: M1.** Keep-alive, 405/OPTIONS and connection admission are
-implemented. It is still not production-ready.
+**Status: M2.** Keep-alive, 405/OPTIONS, admission and graceful
+drain/shutdown are implemented. It is still not production-ready.
 
 ## Scope
 
@@ -18,11 +18,12 @@ implemented. It is still not production-ready.
 - safe response writing with `Content-Length`
 - read/write/idle timeouts
 - bounded connection admission with 503 on overload
-- shutdown flag
+- graceful shutdown: close idle keep-alive connections, drain in-flight
+  requests up to `drain_timeout`, force sockets, then join finished threads
+- malformed/slow-client tests (timeouts, header/body limits, response-splitting)
 
 ## Not yet
 
-- graceful drain/join of active connections
 - streaming bodies
 - HTTP/2, TLS
 - WebSocket upgrade

@@ -11,18 +11,24 @@ use runact_web::router::Router;
 use std::io;
 use std::net::TcpStream;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(crate) fn serve(
     mut stream: TcpStream,
     router: Arc<Router>,
     config: ServerConfig,
     _guard: ConnectionGuard,
+    shutdown: Arc<AtomicBool>,
+    in_flight: Arc<AtomicBool>,
 ) -> io::Result<()> {
     stream.set_write_timeout(Some(config.write_timeout))?;
     let _ = stream.set_nodelay(true);
 
     let mut served = 0usize;
     loop {
+        if served > 0 && shutdown.load(Ordering::Acquire) {
+            break;
+        }
         let read_timeout = if served == 0 {
             config.read_timeout
         } else {
@@ -58,13 +64,18 @@ pub(crate) fn serve(
             Err(ReadError::Io(error)) => return Err(error),
         };
 
+        in_flight.store(true, Ordering::Release);
         let method = outcome.request.method;
-        let keep_alive = keep_alive_for(&outcome.request, &config, served) && !outcome.pipelined;
+        let keep_alive = keep_alive_for(&outcome.request, &config, served)
+            && !outcome.pipelined
+            && !shutdown.load(Ordering::Acquire);
 
         let response = dispatch(&router, outcome.request);
-        response::write_response(&mut stream, &response, method, keep_alive)?;
+        let write_result = response::write_response(&mut stream, &response, method, keep_alive);
+        in_flight.store(false, Ordering::Release);
+        write_result?;
 
-        if !keep_alive {
+        if !keep_alive || shutdown.load(Ordering::Acquire) {
             break;
         }
         served += 1;

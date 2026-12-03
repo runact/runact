@@ -19,6 +19,9 @@ pub struct ServerConfig {
     pub max_connections: usize,
     /// Maximum requests served on one connection. `0` means unlimited.
     pub max_requests_per_connection: usize,
+    /// How long shutdown waits for in-flight requests before forcing sockets
+    /// closed.
+    pub drain_timeout: Duration,
 }
 
 impl Default for ServerConfig {
@@ -32,6 +35,7 @@ impl Default for ServerConfig {
             write_timeout: Duration::from_secs(10),
             max_connections: 1024,
             max_requests_per_connection: 100,
+            drain_timeout: Duration::from_secs(30),
         }
     }
 }
