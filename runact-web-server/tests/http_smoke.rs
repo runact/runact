@@ -295,7 +295,7 @@ fn automatic_options_reports_allow() {
     )
     .expect("parse response");
     assert_eq!(response.status.as_u16(), 204);
-    assert_eq!(response.headers.get("allow"), Some("GET, HEAD"));
+    assert_eq!(response.headers.get("allow"), Some("GET, HEAD, OPTIONS"));
 }
 
 #[test]
@@ -317,4 +317,84 @@ fn connection_admission_returns_503() {
     )
     .expect("parse response");
     assert_eq!(response.status, StatusCode::ServiceUnavailable);
+}
+
+#[test]
+fn http10_defaults_to_close() {
+    let server = Running::start(ServerConfig::default());
+    let mut stream = server.connect();
+    stream
+        .write_all(b"GET / HTTP/1.0\r\nHost: localhost\r\n\r\n")
+        .expect("request");
+    let response = read_one_response(&mut stream);
+    assert_eq!(response.headers.get("connection"), Some("close"));
+    let mut eof = [0u8; 1];
+    assert_eq!(stream.read(&mut eof).expect("eof"), 0);
+}
+
+#[test]
+fn http10_keep_alive_is_opt_in() {
+    let server = Running::start(ServerConfig::default());
+    let mut stream = server.connect();
+    stream
+        .write_all(b"GET / HTTP/1.0\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n")
+        .expect("first request");
+    let first = read_one_response(&mut stream);
+    assert_eq!(first.headers.get("connection"), Some("keep-alive"));
+
+    stream
+        .write_all(b"GET / HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .expect("second request");
+    let second = read_one_response(&mut stream);
+    assert_eq!(second.headers.get("connection"), Some("close"));
+}
+
+#[test]
+fn pipelined_bytes_close_after_the_first_response() {
+    let server = Running::start(ServerConfig::default());
+    let mut stream = server.connect();
+    stream
+        .write_all(
+            b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n              GET / HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        )
+        .expect("pipelined requests");
+    let first = read_one_response(&mut stream);
+    assert_eq!(first.status, StatusCode::OK);
+    assert_eq!(first.headers.get("connection"), Some("close"));
+    let mut eof = [0u8; 1];
+    assert_eq!(stream.read(&mut eof).expect("eof"), 0);
+}
+
+#[test]
+fn max_requests_two_serves_exactly_two() {
+    let config = ServerConfig {
+        max_requests_per_connection: 2,
+        ..ServerConfig::default()
+    };
+    let server = Running::start(config);
+    let mut stream = server.connect();
+
+    stream
+        .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .expect("first");
+    let first = read_one_response(&mut stream);
+    assert_eq!(first.headers.get("connection"), Some("keep-alive"));
+
+    stream
+        .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .expect("second");
+    let second = read_one_response(&mut stream);
+    assert_eq!(second.headers.get("connection"), Some("close"));
+    let mut eof = [0u8; 1];
+    assert_eq!(stream.read(&mut eof).expect("eof"), 0);
+}
+
+#[test]
+fn duplicate_connection_fields_are_combined() {
+    let server = Running::start(ServerConfig::default());
+    let response = Response::parse(&server.send(
+        b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\nConnection: close\r\n\r\n",
+    ))
+    .expect("parse response");
+    assert_eq!(response.headers.get("connection"), Some("close"));
 }

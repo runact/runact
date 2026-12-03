@@ -17,11 +17,11 @@ pub use config::ServerConfig;
 use runact_web::response::StatusCode;
 use runact_web::router::Router;
 use std::io::{self, Read};
-use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// A configured server, not yet bound.
 pub struct Server {
@@ -93,7 +93,9 @@ impl BoundServer {
                     stream.set_nonblocking(false)?;
 
                     let Some(guard) = try_acquire(&active, self.config.max_connections) else {
-                        reject_overloaded(stream);
+                        let _ = thread::Builder::new()
+                            .name("runact-web-reject".to_string())
+                            .spawn(move || reject_overloaded(stream));
                         continue;
                     };
 
@@ -122,23 +124,13 @@ impl BoundServer {
     }
 }
 
-/// Best-effort overload response: drain what the client already sent so
-/// closing the socket does not reset the response away, then send 503.
+/// Best-effort overload response. Runs on its own thread so the accept loop
+/// is not serialized by rejects.
+///
+/// Send the 503 first, half-close, then drain briefly so closing does not
+/// reset the response away while the client is still writing a body. Large
+/// in-flight uploads are still best-effort.
 fn reject_overloaded(mut stream: TcpStream) {
-    if stream.set_nonblocking(true).is_err() {
-        return;
-    }
-    let mut drained = 0usize;
-    let mut buffer = [0u8; 4096];
-    while drained < 64 * 1024 {
-        match stream.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(read) => drained += read,
-            Err(ref error) if error.kind() == io::ErrorKind::WouldBlock => break,
-            Err(_) => break,
-        }
-    }
-    let _ = stream.set_nonblocking(false);
     let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
     let _ = response::write_error(
         &mut stream,
@@ -146,6 +138,25 @@ fn reject_overloaded(mut stream: TcpStream) {
         "Service Unavailable",
         "server is at capacity",
     );
+    let _ = stream.shutdown(Shutdown::Write);
+
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let mut drained = 0usize;
+    let mut buffer = [0u8; 4096];
+    while drained < 1024 * 1024 && Instant::now() < deadline {
+        match stream.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => drained += read,
+            Err(ref error)
+                if error.kind() == io::ErrorKind::WouldBlock
+                    || error.kind() == io::ErrorKind::TimedOut =>
+            {
+                break;
+            }
+            Err(_) => break,
+        }
+    }
 }
 
 pub(crate) struct ConnectionGuard {

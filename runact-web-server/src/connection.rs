@@ -135,6 +135,9 @@ fn allow_response(status: StatusCode, allowed: &[Method]) -> Response {
     if allowed.contains(&Method::Get) && !allowed.contains(&Method::Head) {
         methods.push("HEAD".to_string());
     }
+    if !allowed.is_empty() && !allowed.contains(&Method::Options) {
+        methods.push("OPTIONS".to_string());
+    }
 
     let mut headers = Headers::new();
     headers.insert("Allow", &methods.join(", "));

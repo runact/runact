@@ -28,6 +28,9 @@ implemented. It is still not production-ready.
 - WebSocket upgrade
 - Runact task bridge
 - chunked request bodies
+- graceful drain of active connections on shutdown
+- automatic 405/OPTIONS responses bypass `runact-web` router middleware;
+  server-level hooks/CORS come later
 
 ## Example
 

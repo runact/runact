@@ -274,6 +274,12 @@ fn parse_head(head: &[u8], config: &ServerConfig) -> Result<ParsedHead, ReadErro
             }
         }
 
+        if name.eq_ignore_ascii_case("connection") {
+            if let Some(previous) = headers.get("connection") {
+                headers.insert("connection", &format!("{previous}, {value}"));
+                continue;
+            }
+        }
         headers.insert(name, value);
     }
 
