@@ -1,0 +1,10 @@
+server,path,run,rss_kb,requests,errors,rps,p50_ms,p95_ms,p99_ms
+server_sync,/,1,12732,requests=884607 errors=0 rps=176921 p50_ms=2.019 p95_ms=4.968 p99_ms=6.513
+server_sync,/json,1,15660,requests=808903 errors=0 rps=161781 p50_ms=2.279 p95_ms=5.061 p99_ms=6.943
+server_sync,/users/42,1,14396,requests=705629 errors=0 rps=141126 p50_ms=2.576 p95_ms=6.008 p99_ms=8.488
+server_async,/,1,13284,requests=479950 errors=0 rps=95990 p50_ms=4.813 p95_ms=7.206 p99_ms=8.199
+server_async,/json,1,14216,requests=493777 errors=0 rps=98755 p50_ms=4.301 p95_ms=7.093 p99_ms=8.086
+server_async,/users/42,1,12540,requests=489196 errors=0 rps=97839 p50_ms=5.022 p95_ms=6.953 p99_ms=7.896
+server_hyper,/,1,8512,requests=1137660 errors=0 rps=227532 p50_ms=2.079 p95_ms=3.772 p99_ms=5.296
+server_hyper,/json,1,9088,requests=1074580 errors=0 rps=214916 p50_ms=2.017 p95_ms=4.065 p99_ms=6.733
+server_hyper,/users/42,1,8404,requests=1032407 errors=0 rps=206481 p50_ms=2.131 p95_ms=4.165 p99_ms=6.593
