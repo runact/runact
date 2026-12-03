@@ -6,7 +6,7 @@
 //! streaming, HTTP/2, TLS or WebSocket upgrade yet.
 //!
 //! This crate exists to keep HTTP transport separate from the `runact-web`
-//! protocol layer. It uses only `std` + `runact-web`; no hyper, no Tokio.
+//! protocol layer. It uses `std` + `runact` + `runact-web`; no hyper, no Tokio.
 
 pub mod config;
 mod connection;
@@ -69,6 +69,10 @@ impl Server {
     /// The handler owns routing, 405/OPTIONS and extraction. The server
     /// provides a deadline and cancellation token, returns 504 on deadline,
     /// and maps handler panics/shutdown to 500/503.
+    ///
+    /// The [`Runtime`](runact::Runtime) must outlive the server. Dropping the
+    /// runtime shuts down the shared executor, after which spawns fail and
+    /// requests receive 503.
     pub fn new_async<H: AsyncHandler>(handler: H, runtime: RuntimeHandle) -> Self {
         Self {
             dispatcher: Dispatcher::Async {
@@ -158,6 +162,7 @@ impl BoundServer {
                     let dispatcher = self.dispatcher.clone();
                     let config = self.config.clone();
                     let connection_shutdown = shutdown.clone();
+                    let connection_force = state.force.clone();
                     let spawned = thread::Builder::new()
                         .name("runact-web-connection".to_string())
                         .spawn(move || {
@@ -167,6 +172,7 @@ impl BoundServer {
                                 config,
                                 guard,
                                 connection_shutdown,
+                                connection_force,
                                 in_flight,
                             );
                         });
@@ -201,6 +207,10 @@ impl BoundServer {
         state.shutdown_idle();
         let remaining = state.wait_empty(self.config.drain_timeout);
         if remaining > 0 {
+            state.force.store(true, Ordering::Release);
+            // Give async dispatches a moment to write their 503 before
+            // forcibly closing sockets.
+            let _ = state.wait_empty(Duration::from_millis(200));
             state.force_shutdown();
             let _ = state.wait_empty(Duration::from_secs(1));
         }
@@ -218,6 +228,8 @@ struct ConnectionEntry {
 struct ServerState {
     max_connections: usize,
     active: Mutex<usize>,
+    /// Set after the drain deadline; connections abort in-flight async work.
+    force: Arc<AtomicBool>,
     idle: Condvar,
     connections: Mutex<std::collections::HashMap<u64, ConnectionEntry>>,
     next_id: AtomicU64,
@@ -228,6 +240,7 @@ impl ServerState {
         Arc::new(Self {
             max_connections,
             active: Mutex::new(0),
+            force: Arc::new(AtomicBool::new(false)),
             idle: Condvar::new(),
             connections: Mutex::new(std::collections::HashMap::new()),
             next_id: AtomicU64::new(0),

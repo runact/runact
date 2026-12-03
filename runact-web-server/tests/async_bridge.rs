@@ -171,7 +171,10 @@ fn async_shutdown_cancels_pending_handler() {
                 response(StatusCode::OK, Vec::new())
             }
         },
-        ServerConfig::default(),
+        ServerConfig {
+            drain_timeout: Duration::from_millis(100),
+            ..ServerConfig::default()
+        },
     );
 
     let mut stream = TcpStream::connect(server.addr).expect("connect");
@@ -186,13 +189,44 @@ fn async_shutdown_cancels_pending_handler() {
         .set_read_timeout(Some(Duration::from_secs(2)))
         .expect("timeout");
     let _ = stream.read_to_end(&mut response);
-    if !response.is_empty() {
-        let parsed = Response::parse(&response).expect("parse shutdown response");
-        assert_eq!(parsed.status.as_u16(), 503);
-    }
-    // The server may close before the 503 is written; either way the client
-    // must not hang and the server must stop.
+    let parsed = Response::parse(&response).expect("parse shutdown response");
+    assert_eq!(parsed.status.as_u16(), 503);
     drop(server);
+}
+
+#[test]
+fn async_shutdown_drains_a_fast_handler() {
+    let (started_tx, started_rx) = mpsc::channel();
+    let server = Running::start(
+        move |_request: Request, _context: RequestContext| {
+            let started_tx = started_tx.clone();
+            async move {
+                let _ = started_tx.send(());
+                std::thread::sleep(Duration::from_millis(100));
+                response(StatusCode::OK, b"drained".to_vec())
+            }
+        },
+        ServerConfig {
+            drain_timeout: Duration::from_secs(2),
+            ..ServerConfig::default()
+        },
+    );
+
+    let mut stream = TcpStream::connect(server.addr).expect("connect");
+    stream.write_all(&get("/")).expect("write request");
+    started_rx
+        .recv_timeout(Duration::from_secs(1))
+        .expect("handler should start");
+
+    server.shutdown.store(true, Ordering::Release);
+    let mut raw = Vec::new();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .expect("timeout");
+    stream.read_to_end(&mut raw).expect("read response");
+    let response = Response::parse(&raw).expect("parse response");
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.body, b"drained");
 }
 
 #[test]

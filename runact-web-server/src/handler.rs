@@ -15,6 +15,11 @@ pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
 /// executor, and waits for the response with the request deadline. On timeout
 /// it returns 504 and cancels the context token; it does not forcibly stop the
 /// task.
+///
+/// **Handlers must observe the cancellation token.** A handler that ignores it
+/// keeps running after the 504, consumes a Runact worker, and is not counted
+/// against `max_connections` (the connection is already released). Repeated
+/// timeouts can therefore accumulate orphan tasks.
 pub trait AsyncHandler: Send + Sync + 'static {
     fn handle(&self, request: Request, context: RequestContext) -> BoxFuture<Response>;
 }

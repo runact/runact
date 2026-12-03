@@ -24,6 +24,7 @@ pub struct ServerConfig {
     pub drain_timeout: Duration,
     /// Deadline for one async request. On expiry the server returns 504 and
     /// cancels the request token; the handler must observe it to stop early.
+    /// `Duration::ZERO` means no practical deadline.
     pub request_timeout: Duration,
 }
 

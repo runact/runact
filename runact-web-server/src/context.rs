@@ -46,7 +46,10 @@ impl RequestContext {
         self.cancellation.is_cancelled()
     }
 
-    /// Cancel the request. Handlers must observe the token cooperatively.
+    /// Cancel the request.
+    ///
+    /// The server observes this and returns 503 instead of waiting further;
+    /// handlers can use it to abort work they no longer need.
     pub fn cancel(&self) {
         self.cancellation.cancel();
     }

@@ -51,9 +51,10 @@ let app = Server::new_async(
 ```
 
 The `Runtime` must outlive the server. On timeout the server returns 504 and
-cancels the context token; the handler must observe it. Async mode owns
-routing/405/OPTIONS; the server's automatic 405/OPTIONS apply only to the sync
-router path.
+cancels the context token; the handler must observe it or the task leaks. On
+shutdown, async in-flight requests get `drain_timeout`; after that the token is
+cancelled and the connection is forced. Async mode owns routing/405/OPTIONS;
+the server's automatic 405/OPTIONS apply only to the sync router path.
 
 ## Not yet
 
@@ -61,7 +62,9 @@ router path.
 - HTTP/2, TLS
 - WebSocket upgrade
 - async-mode automatic 405/OPTIONS (delegated to the async handler)
-- orphan-task accounting after a request timeout
+- orphan-task accounting after a request timeout: handlers **must** observe
+  the cancellation token, otherwise a timed-out task keeps running on the
+  worker pool and is not counted against `max_connections`
 - chunked request bodies
 - graceful drain of active connections on shutdown
 - automatic 405/OPTIONS responses bypass `runact-web` router middleware;

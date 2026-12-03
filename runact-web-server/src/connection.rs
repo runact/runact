@@ -13,7 +13,7 @@ use runact_web::request::{Method, Request};
 use runact_web::response::{Response, StatusCode};
 use runact_web::router::Router;
 use std::io;
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,6 +25,7 @@ pub(crate) fn serve(
     config: ServerConfig,
     _guard: ConnectionGuard,
     shutdown: Arc<AtomicBool>,
+    force: Arc<AtomicBool>,
     in_flight: Arc<AtomicBool>,
 ) -> io::Result<()> {
     stream.set_write_timeout(Some(config.write_timeout))?;
@@ -76,14 +77,8 @@ pub(crate) fn serve(
         let mut keep_alive = keep_alive_for(&outcome.request, &config, served)
             && !outcome.pipelined
             && !shutdown.load(Ordering::Acquire);
-        let context = RequestContext::new(
-            dispatcher.next_request_id(),
-            Instant::now() + config.request_timeout,
-            peer_addr,
-        );
-
         let (response, force_close) = match catch_unwind(AssertUnwindSafe(|| {
-            dispatch(&dispatcher, outcome.request, context, &shutdown)
+            dispatch(&dispatcher, outcome.request, &config, peer_addr, &force)
         })) {
             Ok(result) => result,
             Err(_) => (
@@ -139,14 +134,25 @@ fn keep_alive_for(request: &Request, config: &ServerConfig, served: usize) -> bo
 fn dispatch(
     dispatcher: &Dispatcher,
     request: Request,
-    context: RequestContext,
-    shutdown: &AtomicBool,
+    config: &ServerConfig,
+    peer_addr: Option<SocketAddr>,
+    force: &AtomicBool,
 ) -> (Response, bool) {
     match dispatcher {
         Dispatcher::Sync(router) => (dispatch_sync(router, request), false),
         Dispatcher::Async {
             handler, runtime, ..
-        } => dispatch_async(handler.as_ref(), runtime, request, context, shutdown),
+        } => {
+            // `0` means no practical deadline, matching the `0 = unlimited`
+            // convention for the other limits.
+            let deadline = if config.request_timeout.is_zero() {
+                Instant::now() + Duration::from_secs(60 * 60 * 24 * 365 * 100)
+            } else {
+                Instant::now() + config.request_timeout
+            };
+            let context = RequestContext::new(dispatcher.next_request_id(), deadline, peer_addr);
+            dispatch_async(handler.as_ref(), runtime, request, context, force)
+        }
     }
 }
 
@@ -155,7 +161,7 @@ fn dispatch_async(
     runtime: &RuntimeHandle,
     request: Request,
     context: RequestContext,
-    shutdown: &AtomicBool,
+    force: &AtomicBool,
 ) -> (Response, bool) {
     let future = handler.handle(request, context.clone());
     let task = match runtime.spawn_task(future) {
@@ -173,43 +179,49 @@ fn dispatch_async(
     };
 
     loop {
-        if let Some(result) = task.try_recv() {
-            return match result {
-                Ok(response) => (response, false),
-                Err(TaskError::Panic(_)) => (
+        match task.recv_timeout(Duration::from_millis(5)) {
+            Ok(response) => return (response, false),
+            Err(TaskError::Timeout) => {}
+            Err(TaskError::Panic(_)) => {
+                return (
                     response::error_response(
                         StatusCode::InternalServerError,
                         "Internal Server Error",
                         "internal server error",
                     ),
                     true,
-                ),
-                Err(TaskError::Timeout) => (
-                    response::error_response(
-                        StatusCode::Custom(504),
-                        "Gateway Timeout",
-                        "request deadline exceeded",
-                    ),
-                    true,
-                ),
-                Err(TaskError::ExecutorShutdown) => (
+                );
+            }
+            Err(TaskError::ExecutorShutdown) => {
+                return (
                     response::error_response(
                         StatusCode::ServiceUnavailable,
                         "Service Unavailable",
                         "runact executor is shutting down",
                     ),
                     true,
-                ),
-            };
+                );
+            }
         }
 
-        if shutdown.load(Ordering::Acquire) {
+        if force.load(Ordering::Acquire) {
             context.cancel();
             return (
                 response::error_response(
                     StatusCode::ServiceUnavailable,
                     "Service Unavailable",
                     "server is shutting down",
+                ),
+                true,
+            );
+        }
+
+        if context.is_cancelled() {
+            return (
+                response::error_response(
+                    StatusCode::ServiceUnavailable,
+                    "Service Unavailable",
+                    "request cancelled",
                 ),
                 true,
             );
@@ -226,8 +238,6 @@ fn dispatch_async(
                 true,
             );
         }
-
-        std::thread::sleep(Duration::from_millis(5));
     }
 }
 
