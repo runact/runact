@@ -10,6 +10,7 @@ use runact_web::response::{Response, StatusCode};
 use runact_web::router::Router;
 use std::io;
 use std::net::TcpStream;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -66,11 +67,26 @@ pub(crate) fn serve(
 
         in_flight.store(true, Ordering::Release);
         let method = outcome.request.method;
-        let keep_alive = keep_alive_for(&outcome.request, &config, served)
+        let mut keep_alive = keep_alive_for(&outcome.request, &config, served)
             && !outcome.pipelined
             && !shutdown.load(Ordering::Acquire);
 
-        let response = dispatch(&router, outcome.request);
+        let (response, panicked) =
+            match catch_unwind(AssertUnwindSafe(|| dispatch(&router, outcome.request))) {
+                Ok(response) => (response, false),
+                Err(_) => (
+                    response::error_response(
+                        StatusCode::InternalServerError,
+                        "Internal Server Error",
+                        "internal server error",
+                    ),
+                    true,
+                ),
+            };
+        if panicked {
+            // A handler panic is not safe to keep alive; respond 500 and close.
+            keep_alive = false;
+        }
         let write_result = response::write_response(&mut stream, &response, method, keep_alive);
         in_flight.store(false, Ordering::Release);
         write_result?;

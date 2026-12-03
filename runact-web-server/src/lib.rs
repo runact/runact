@@ -1,8 +1,8 @@
 //! A minimal blocking HTTP/1.1 server for `runact-web`.
 //!
-//! **Status: M1.** HTTP/1.1 keep-alive, automatic 405/OPTIONS and bounded
-//! connection admission are implemented. No streaming, HTTP/2, TLS, WebSocket
-//! upgrade or Runact task bridge yet.
+//! **Status: M2.** HTTP/1.1 keep-alive, automatic 405/OPTIONS, bounded
+//! connection admission and graceful drain/shutdown are implemented. No
+//! streaming, HTTP/2, TLS, WebSocket upgrade or Runact task bridge yet.
 //!
 //! This crate exists to keep HTTP transport separate from the `runact-web`
 //! protocol layer. It uses only `std` + `runact-web`; no hyper, no Tokio.
@@ -85,6 +85,7 @@ impl BoundServer {
         self.listener.set_nonblocking(true)?;
         let state = ServerState::new(self.config.max_connections);
         let mut handles = Vec::new();
+        let mut accepted = 0usize;
 
         while !shutdown.load(Ordering::Acquire) {
             match self.listener.accept() {
@@ -95,11 +96,21 @@ impl BoundServer {
                         continue;
                     }
 
-                    let Some((guard, in_flight)) = state.try_acquire(&stream) else {
-                        let _ = thread::Builder::new()
-                            .name("runact-web-reject".to_string())
-                            .spawn(move || reject_overloaded(stream));
-                        continue;
+                    let (guard, in_flight) = match state.try_acquire(&stream) {
+                        Ok(Some(acquired)) => acquired,
+                        Ok(None) => {
+                            let _ = thread::Builder::new()
+                                .name("runact-web-reject".to_string())
+                                .spawn(move || reject_overloaded(stream));
+                            continue;
+                        }
+                        Err(()) => {
+                            // Could not duplicate the socket for tracking;
+                            // drop the connection rather than misreporting it
+                            // as capacity overload.
+                            drop(stream);
+                            continue;
+                        }
                     };
 
                     let router = self.router.clone();
@@ -119,7 +130,13 @@ impl BoundServer {
                         });
 
                     match spawned {
-                        Ok(handle) => handles.push(handle),
+                        Ok(handle) => {
+                            handles.push(handle);
+                            accepted += 1;
+                            if accepted % 64 == 0 {
+                                handles.retain(|handle| !handle.is_finished());
+                            }
+                        }
                         Err(_) => {
                             // The closure (and admission guard) is dropped
                             // here; the accept loop keeps running.
@@ -127,6 +144,9 @@ impl BoundServer {
                     }
                 }
                 Err(ref error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    // Reap finished connection threads so the handle vector
+                    // does not grow for the lifetime of the accept loop.
+                    handles.retain(|handle| !handle.is_finished());
                     thread::sleep(Duration::from_millis(10));
                 }
                 Err(ref error) if error.kind() == io::ErrorKind::Interrupted => continue,
@@ -172,11 +192,13 @@ impl ServerState {
         })
     }
 
+    /// `Ok(Some(...))` acquired, `Ok(None)` at capacity, `Err(())` could not
+    /// duplicate the socket for tracking.
     fn try_acquire(
         self: &Arc<Self>,
         stream: &TcpStream,
-    ) -> Option<(ConnectionGuard, Arc<AtomicBool>)> {
-        let registered = stream.try_clone().ok()?;
+    ) -> Result<Option<(ConnectionGuard, Arc<AtomicBool>)>, ()> {
+        let registered = stream.try_clone().map_err(|_| ())?;
 
         {
             let mut active = self
@@ -184,7 +206,7 @@ impl ServerState {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             if self.max_connections != 0 && *active >= self.max_connections {
-                return None;
+                return Ok(None);
             }
             *active += 1;
         }
@@ -202,13 +224,13 @@ impl ServerState {
                 },
             );
 
-        Some((
+        Ok(Some((
             ConnectionGuard {
                 state: self.clone(),
                 id,
             },
             in_flight,
-        ))
+        )))
     }
 
     fn shutdown_idle(&self) {

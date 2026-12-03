@@ -48,6 +48,9 @@ fn router() -> Router {
         std::thread::sleep(Duration::from_secs(2));
         response(StatusCode::OK, b"very slow".to_vec())
     });
+    router.route(Method::Get, "/panic", |_| -> Response {
+        panic!("handler panic");
+    });
     router.route(Method::Get, "/bad-header", |_| {
         let mut headers = Headers::new();
         headers.insert("X-Bad", "ok\r\nInjected: yes");
@@ -499,6 +502,17 @@ fn slow_body_is_timed_out() {
 }
 
 #[test]
+fn handler_panic_returns_500_and_closes() {
+    let server = Running::start(ServerConfig::default());
+    let response = Response::parse(&server.send(&get("/panic"))).expect("parse response");
+    assert_eq!(response.status, StatusCode::InternalServerError);
+
+    // The panic must not poison the server; the next connection still works.
+    let next = Response::parse(&server.send(&get("/"))).expect("parse next response");
+    assert_eq!(next.status, StatusCode::OK);
+}
+
+#[test]
 fn invalid_response_header_closes_without_sending() {
     let server = Running::start(ServerConfig::default());
     let raw = server.send(&get("/bad-header"));
@@ -526,11 +540,23 @@ fn drain_timeout_forces_a_stuck_handler() {
     client
         .write_all(b"GET /very-slow HTTP/1.1\r\nHost: localhost\r\n\r\n")
         .expect("request");
+    let reader = thread::spawn(move || {
+        let started = std::time::Instant::now();
+        let mut byte = [0u8; 1];
+        let result = client.read(&mut byte);
+        (started.elapsed(), result)
+    });
     started_rx
         .recv_timeout(Duration::from_secs(1))
         .expect("handler should start");
 
-    let started = std::time::Instant::now();
     drop(server);
-    assert!(started.elapsed() < Duration::from_secs(3));
+    let (client_elapsed, _) = reader.join().expect("client read should unblock");
+
+    // With force-close the client unblocks at ~drain_timeout. Without it, the
+    // read would stay blocked until the 2 s handler finishes.
+    assert!(
+        client_elapsed < Duration::from_millis(1500),
+        "force shutdown must unblock the client before the handler completes"
+    );
 }

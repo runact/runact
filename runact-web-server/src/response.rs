@@ -72,22 +72,30 @@ pub(crate) fn write_response(
     stream.flush()
 }
 
+pub(crate) fn error_response(status: StatusCode, reason: &str, message: &str) -> Response {
+    let mut headers = Headers::new();
+    headers.insert("Content-Type", "text/plain; charset=utf-8");
+    Response {
+        status,
+        reason: reason.to_string(),
+        version: "HTTP/1.1".to_string(),
+        headers,
+        body: message.as_bytes().to_vec(),
+    }
+}
+
 pub(crate) fn write_error(
     stream: &mut TcpStream,
     status: StatusCode,
     reason: &str,
     message: &str,
 ) -> io::Result<()> {
-    let mut headers = Headers::new();
-    headers.insert("Content-Type", "text/plain; charset=utf-8");
-    let response = Response {
-        status,
-        reason: reason.to_string(),
-        version: "HTTP/1.1".to_string(),
-        headers,
-        body: message.as_bytes().to_vec(),
-    };
-    write_response(stream, &response, Method::Get, false)
+    write_response(
+        stream,
+        &error_response(status, reason, message),
+        Method::Get,
+        false,
+    )
 }
 
 fn is_valid_header_name(name: &str) -> bool {
