@@ -1,7 +1,8 @@
 //! A minimal blocking HTTP/1.1 server for `runact-web`.
 //!
-//! **Status: M0 scaffold.** One request per connection, then close. No
-//! keep-alive, streaming, HTTP/2, TLS or WebSocket upgrade yet.
+//! **Status: M1.** HTTP/1.1 keep-alive, automatic 405/OPTIONS and bounded
+//! connection admission are implemented. No streaming, HTTP/2, TLS, WebSocket
+//! upgrade or Runact task bridge yet.
 //!
 //! This crate exists to keep HTTP transport separate from the `runact-web`
 //! protocol layer. It uses only `std` + `runact-web`; no hyper, no Tokio.
@@ -13,11 +14,12 @@ mod response;
 
 pub use config::ServerConfig;
 
+use runact_web::response::StatusCode;
 use runact_web::router::Router;
-use std::io;
-use std::net::{SocketAddr, TcpListener, ToSocketAddrs};
+use std::io::{self, Read};
+use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -81,6 +83,7 @@ impl BoundServer {
     /// M0 does not yet drain them.
     pub fn serve_with_shutdown(self, shutdown: Arc<AtomicBool>) -> io::Result<()> {
         self.listener.set_nonblocking(true)?;
+        let active = Arc::new(AtomicUsize::new(0));
 
         while !shutdown.load(Ordering::Acquire) {
             match self.listener.accept() {
@@ -88,17 +91,23 @@ impl BoundServer {
                     // The listener is non-blocking; accepted sockets must be
                     // returned to blocking mode for the connection loop.
                     stream.set_nonblocking(false)?;
+
+                    let Some(guard) = try_acquire(&active, self.config.max_connections) else {
+                        reject_overloaded(stream);
+                        continue;
+                    };
+
                     let router = self.router.clone();
                     let config = self.config.clone();
-
                     let spawned = thread::Builder::new()
                         .name("runact-web-connection".to_string())
                         .spawn(move || {
-                            let _ = connection::serve(stream, router, config);
+                            let _ = connection::serve(stream, router, config, guard);
                         });
 
                     if spawned.is_err() {
-                        // Drop the stream; the accept loop keeps running.
+                        // The closure (and admission guard) is dropped here;
+                        // the accept loop keeps running.
                     }
                 }
                 Err(ref error) if error.kind() == io::ErrorKind::WouldBlock => {
@@ -110,5 +119,70 @@ impl BoundServer {
         }
 
         Ok(())
+    }
+}
+
+/// Best-effort overload response: drain what the client already sent so
+/// closing the socket does not reset the response away, then send 503.
+fn reject_overloaded(mut stream: TcpStream) {
+    if stream.set_nonblocking(true).is_err() {
+        return;
+    }
+    let mut drained = 0usize;
+    let mut buffer = [0u8; 4096];
+    while drained < 64 * 1024 {
+        match stream.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => drained += read,
+            Err(ref error) if error.kind() == io::ErrorKind::WouldBlock => break,
+            Err(_) => break,
+        }
+    }
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
+    let _ = response::write_error(
+        &mut stream,
+        StatusCode::ServiceUnavailable,
+        "Service Unavailable",
+        "server is at capacity",
+    );
+}
+
+pub(crate) struct ConnectionGuard {
+    active: Arc<AtomicUsize>,
+}
+
+impl Drop for ConnectionGuard {
+    fn drop(&mut self) {
+        self.active.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn try_acquire(active: &Arc<AtomicUsize>, max: usize) -> Option<ConnectionGuard> {
+    if max == 0 {
+        active.fetch_add(1, Ordering::AcqRel);
+        return Some(ConnectionGuard {
+            active: active.clone(),
+        });
+    }
+
+    let mut current = active.load(Ordering::Acquire);
+    loop {
+        if current >= max {
+            return None;
+        }
+        match active.compare_exchange_weak(
+            current,
+            current + 1,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => {
+                return Some(ConnectionGuard {
+                    active: active.clone(),
+                });
+            }
+            Err(actual) => current = actual,
+        }
     }
 }

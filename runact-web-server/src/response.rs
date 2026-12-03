@@ -14,6 +14,7 @@ pub(crate) fn write_response(
     stream: &mut TcpStream,
     response: &Response,
     request_method: Method,
+    keep_alive: bool,
 ) -> io::Result<()> {
     let status = response.status;
     let status_code = status.as_u16();
@@ -44,7 +45,10 @@ pub(crate) fn write_response(
     if !matches!(status, StatusCode::NoContent | StatusCode::NotModified) {
         headers.insert("content-length", &response.body.len().to_string());
     }
-    headers.insert("connection", "close");
+    headers.insert(
+        "connection",
+        if keep_alive { "keep-alive" } else { "close" },
+    );
 
     let mut head = format!("HTTP/1.1 {status_code} {reason}\r\n");
     for (name, value) in headers.iter() {
@@ -83,7 +87,7 @@ pub(crate) fn write_error(
         headers,
         body: message.as_bytes().to_vec(),
     };
-    write_response(stream, &response, Method::Get)
+    write_response(stream, &response, Method::Get, false)
 }
 
 fn is_valid_header_name(name: &str) -> bool {

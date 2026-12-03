@@ -1,4 +1,4 @@
-//! Request framing for the M0 server.
+//! Request framing for the server.
 //!
 //! This is deliberately strict: no chunked encoding, no obs-fold, no duplicate
 //! `Content-Length`, and hard size limits. Keep-alive is not implemented yet.
@@ -29,18 +29,27 @@ fn http(status: StatusCode, reason: &'static str, message: &'static str) -> Read
     }
 }
 
+/// One parsed request plus whether the client sent bytes beyond it.
+pub(crate) struct ReadOutcome {
+    pub(crate) request: Request,
+    /// Bytes for a following request were already buffered. M1 does not
+    /// pipeline; the caller must close after responding.
+    pub(crate) pipelined: bool,
+}
+
 /// Read exactly one request. `Ok(None)` means the peer closed before sending
 /// anything.
 pub(crate) fn read_request(
     stream: &mut TcpStream,
     config: &ServerConfig,
-) -> Result<Option<Request>, ReadError> {
+) -> Result<Option<ReadOutcome>, ReadError> {
     let Some((head, leftover)) = read_head(stream, config.max_header_bytes)? else {
         return Ok(None);
     };
 
     let parsed = parse_head(&head, config)?;
     let mut body = Vec::new();
+    let pipelined = leftover.len() > parsed.content_length;
 
     if parsed.expect_continue {
         stream
@@ -68,11 +77,12 @@ pub(crate) fn read_request(
         }
     }
 
-    Ok(Some(
-        Request::new(parsed.method, &parsed.target, &parsed.version)
+    Ok(Some(ReadOutcome {
+        request: Request::new(parsed.method, &parsed.target, &parsed.version)
             .with_headers(parsed.headers)
             .with_body(body),
-    ))
+        pipelined,
+    }))
 }
 
 struct ParsedHead {

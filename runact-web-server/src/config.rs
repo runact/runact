@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-/// Limits and timeouts for the M0 server.
+/// Limits and timeouts for the server.
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
     /// Maximum bytes in the request line plus headers.
@@ -9,10 +9,16 @@ pub struct ServerConfig {
     pub max_headers: usize,
     /// Maximum `Content-Length` body size.
     pub max_body_bytes: usize,
-    /// Read timeout for headers and body.
+    /// Read timeout for the first request (headers and body).
     pub read_timeout: Duration,
+    /// Idle timeout between keep-alive requests.
+    pub keep_alive_timeout: Duration,
     /// Write timeout for the response.
     pub write_timeout: Duration,
+    /// Maximum concurrent connection threads. `0` means unlimited.
+    pub max_connections: usize,
+    /// Maximum requests served on one connection. `0` means unlimited.
+    pub max_requests_per_connection: usize,
 }
 
 impl Default for ServerConfig {
@@ -22,7 +28,10 @@ impl Default for ServerConfig {
             max_headers: 100,
             max_body_bytes: 8 * 1024 * 1024,
             read_timeout: Duration::from_secs(10),
+            keep_alive_timeout: Duration::from_secs(60),
             write_timeout: Duration::from_secs(10),
+            max_connections: 1024,
+            max_requests_per_connection: 100,
         }
     }
 }

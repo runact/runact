@@ -174,3 +174,17 @@ fn test_tuple_status_and_body_into_response() {
     assert_eq!(resp.status, StatusCode::Created);
     assert_eq!(resp.body, b"created");
 }
+
+#[test]
+fn allowed_methods_reports_path_matches() {
+    let mut router = Router::new();
+    router.route(Method::Get, "/only", hello_handler);
+    router.route(Method::Post, "/only", hello_handler);
+    router.route(Method::Get, "/users/:id", hello_handler);
+
+    let mut allowed = router.allowed_methods("/only");
+    allowed.sort_by_key(|method| method.to_string());
+    assert_eq!(allowed, vec![Method::Get, Method::Post]);
+    assert_eq!(router.allowed_methods("/users/7"), vec![Method::Get]);
+    assert!(router.allowed_methods("/missing").is_empty());
+}

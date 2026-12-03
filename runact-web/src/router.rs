@@ -128,6 +128,24 @@ impl Router {
         self.middlewares.push(Box::new(mw));
     }
 
+    /// Methods registered for a path, in registration order.
+    ///
+    /// Used by servers to produce `405 Method Not Allowed` and an `Allow`
+    /// header without executing a handler. Returns an empty vector when no
+    /// route matches the path.
+    pub fn allowed_methods(&self, path: &str) -> Vec<Method> {
+        let path_segments = split_path(path);
+        let mut methods = Vec::new();
+        for entry in &self.routes {
+            if try_match(&entry.segments, &path_segments).is_some()
+                && !methods.contains(&entry.method)
+            {
+                methods.push(entry.method);
+            }
+        }
+        methods
+    }
+
     pub fn handle(&self, mut req: Request) -> Response {
         let path_segments = split_path(&req.path);
 

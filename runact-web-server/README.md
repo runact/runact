@@ -3,8 +3,8 @@
 A **minimal blocking HTTP/1.1 server** built on `runact-web` types and routing.
 No hyper, no Tokio.
 
-**Status: M0 scaffold.** It handles one request per connection, then closes.
-It is not production-ready.
+**Status: M1.** Keep-alive, 405/OPTIONS and connection admission are
+implemented. It is still not production-ready.
 
 ## Scope
 
@@ -12,19 +12,22 @@ It is not production-ready.
 - request line + header framing with size limits
 - `Content-Length` bodies (no chunked yet)
 - `runact-web::Router` (synchronous handlers)
+- HTTP/1.1 keep-alive, HTTP/1.0 close-by-default, max requests per connection
+- automatic 405 with `Allow`, automatic `OPTIONS`
+- HEAD routed as GET with body suppression
 - safe response writing with `Content-Length`
-- read/write timeouts
-- graceful shutdown flag
+- read/write/idle timeouts
+- bounded connection admission with 503 on overload
+- shutdown flag
 
 ## Not yet
 
-- keep-alive
+- graceful drain/join of active connections
 - streaming bodies
 - HTTP/2, TLS
 - WebSocket upgrade
 - Runact task bridge
-- connection admission / backpressure
-- 405, HEAD specifics beyond body suppression
+- chunked request bodies
 
 ## Example
 

@@ -36,6 +36,9 @@ fn router() -> Router {
     router.route(Method::Post, "/echo", |request: Request| {
         response(StatusCode::OK, request.body)
     });
+    router.route(Method::Get, "/only", |_| {
+        response(StatusCode::OK, b"only get".to_vec())
+    });
     router
 }
 
@@ -64,6 +67,14 @@ impl Running {
             shutdown,
             thread: Some(thread),
         }
+    }
+
+    fn connect(&self) -> TcpStream {
+        let stream = TcpStream::connect(self.addr).expect("connect");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("read timeout");
+        stream
     }
 
     fn send(&self, request: &[u8]) -> Vec<u8> {
@@ -197,4 +208,113 @@ fn server_shutdown_returns_promptly() {
     let raw = server.send(&get("/"));
     assert!(Response::parse(&raw).is_ok());
     // `Running::drop` sets the flag and joins.
+}
+
+fn read_one_response(stream: &mut TcpStream) -> Response {
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        let read = stream.read(&mut byte).expect("read header");
+        assert_eq!(read, 1, "unexpected EOF in headers");
+        head.push(byte[0]);
+        assert!(head.len() < 64 * 1024, "header too large");
+    }
+
+    let parsed = Response::parse(&head).expect("parse headers");
+    let length = parsed
+        .headers
+        .get("content-length")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    let mut body = vec![0u8; length];
+    stream.read_exact(&mut body).expect("read body");
+
+    let mut raw = head;
+    raw.extend_from_slice(&body);
+    Response::parse(&raw).expect("parse response")
+}
+
+#[test]
+fn keep_alive_serves_two_requests_on_one_connection() {
+    let server = Running::start(ServerConfig::default());
+    let mut stream = server.connect();
+
+    stream
+        .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .expect("first request");
+    let first = read_one_response(&mut stream);
+    assert_eq!(first.status, StatusCode::OK);
+    assert_eq!(first.headers.get("connection"), Some("keep-alive"));
+
+    stream
+        .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .expect("second request");
+    let second = read_one_response(&mut stream);
+    assert_eq!(second.status, StatusCode::OK);
+    assert_eq!(second.headers.get("connection"), Some("close"));
+
+    let mut eof = [0u8; 1];
+    assert_eq!(stream.read(&mut eof).expect("eof"), 0);
+}
+
+#[test]
+fn max_requests_per_connection_closes() {
+    let config = ServerConfig {
+        max_requests_per_connection: 1,
+        ..ServerConfig::default()
+    };
+    let server = Running::start(config);
+    let mut stream = server.connect();
+    stream
+        .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .expect("request");
+    let response = read_one_response(&mut stream);
+    assert_eq!(response.headers.get("connection"), Some("close"));
+    let mut eof = [0u8; 1];
+    assert_eq!(stream.read(&mut eof).expect("eof"), 0);
+}
+
+#[test]
+fn wrong_method_is_405_with_allow() {
+    let server = Running::start(ServerConfig::default());
+    let response = Response::parse(&server.send(
+        b"POST /only HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+    ))
+    .expect("parse response");
+    assert_eq!(response.status, StatusCode::MethodNotAllowed);
+    let allow = response.headers.get("allow").expect("Allow header");
+    assert!(allow.contains("GET"));
+    assert!(allow.contains("HEAD"));
+}
+
+#[test]
+fn automatic_options_reports_allow() {
+    let server = Running::start(ServerConfig::default());
+    let response = Response::parse(
+        &server.send(b"OPTIONS /only HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"),
+    )
+    .expect("parse response");
+    assert_eq!(response.status.as_u16(), 204);
+    assert_eq!(response.headers.get("allow"), Some("GET, HEAD"));
+}
+
+#[test]
+fn connection_admission_returns_503() {
+    let config = ServerConfig {
+        max_connections: 1,
+        ..ServerConfig::default()
+    };
+    let server = Running::start(config);
+
+    let mut held = server.connect();
+    held.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .expect("first request");
+    let first = read_one_response(&mut held);
+    assert_eq!(first.status, StatusCode::OK);
+
+    let response = Response::parse(
+        &server.send(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"),
+    )
+    .expect("parse response");
+    assert_eq!(response.status, StatusCode::ServiceUnavailable);
 }
