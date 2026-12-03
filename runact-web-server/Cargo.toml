@@ -1,0 +1,12 @@
+[package]
+name = "runact-web-server"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+description = "Minimal blocking HTTP/1.1 server for runact-web"
+repository = "https://github.com/runact/runact"
+publish = false
+
+[dependencies]
+runact-web = { version = "0.3", path = "../runact-web" }
