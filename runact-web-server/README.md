@@ -32,6 +32,10 @@ drain/shutdown are implemented. It is still not production-ready.
 - graceful drain of active connections on shutdown
 - automatic 405/OPTIONS responses bypass `runact-web` router middleware;
   server-level hooks/CORS come later
+- handler panics become 500s; panics in request/response I/O are not caught,
+  and `panic = "abort"` downstream disables the 500 isolation
+- overload rejects use one short-lived thread per rejected connection; a
+  connection flood can still create many short-lived threads
 
 ## Example
 

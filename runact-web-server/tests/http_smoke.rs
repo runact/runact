@@ -504,8 +504,12 @@ fn slow_body_is_timed_out() {
 #[test]
 fn handler_panic_returns_500_and_closes() {
     let server = Running::start(ServerConfig::default());
-    let response = Response::parse(&server.send(&get("/panic"))).expect("parse response");
+    // No Connection: close in the request: the panic path itself must force
+    // the connection closed, otherwise it could stay keep-alive.
+    let response = Response::parse(&server.send(b"GET /panic HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+        .expect("parse response");
     assert_eq!(response.status, StatusCode::InternalServerError);
+    assert_eq!(response.headers.get("connection"), Some("close"));
 
     // The panic must not poison the server; the next connection still works.
     let next = Response::parse(&server.send(&get("/"))).expect("parse next response");
