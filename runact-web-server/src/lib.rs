@@ -210,7 +210,7 @@ impl BoundServer {
             state.force.store(true, Ordering::Release);
             // Give async dispatches a moment to write their 503 before
             // forcibly closing sockets.
-            let _ = state.wait_empty(Duration::from_millis(200));
+            let _ = state.wait_empty(FORCE_GRACE);
             state.force_shutdown();
             let _ = state.wait_empty(Duration::from_secs(1));
         }
@@ -219,6 +219,10 @@ impl BoundServer {
         Ok(())
     }
 }
+
+/// Grace between setting `force` and closing sockets, so a connection thread
+/// that was descheduled can still write its 503.
+const FORCE_GRACE: Duration = Duration::from_millis(200);
 
 struct ConnectionEntry {
     stream: TcpStream,

@@ -41,7 +41,8 @@ impl RequestContext {
         self.deadline.saturating_duration_since(Instant::now())
     }
 
-    /// Whether the request has been cancelled (timeout or shutdown).
+    /// Whether the request has been cancelled (timeout, shutdown, or an explicit
+    /// handler `cancel()`).
     pub fn is_cancelled(&self) -> bool {
         self.cancellation.is_cancelled()
     }

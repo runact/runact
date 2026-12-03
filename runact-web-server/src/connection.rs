@@ -156,6 +156,36 @@ fn dispatch(
     }
 }
 
+fn map_task_result(result: Result<Response, TaskError>) -> (Response, bool) {
+    match result {
+        Ok(response) => (response, false),
+        Err(TaskError::Panic(_)) => (
+            response::error_response(
+                StatusCode::InternalServerError,
+                "Internal Server Error",
+                "internal server error",
+            ),
+            true,
+        ),
+        Err(TaskError::Timeout) => (
+            response::error_response(
+                StatusCode::Custom(504),
+                "Gateway Timeout",
+                "request deadline exceeded",
+            ),
+            true,
+        ),
+        Err(TaskError::ExecutorShutdown) => (
+            response::error_response(
+                StatusCode::ServiceUnavailable,
+                "Service Unavailable",
+                "runact executor is shutting down",
+            ),
+            true,
+        ),
+    }
+}
+
 fn dispatch_async(
     handler: &dyn AsyncHandler,
     runtime: &RuntimeHandle,
@@ -182,26 +212,7 @@ fn dispatch_async(
         match task.recv_timeout(Duration::from_millis(5)) {
             Ok(response) => return (response, false),
             Err(TaskError::Timeout) => {}
-            Err(TaskError::Panic(_)) => {
-                return (
-                    response::error_response(
-                        StatusCode::InternalServerError,
-                        "Internal Server Error",
-                        "internal server error",
-                    ),
-                    true,
-                );
-            }
-            Err(TaskError::ExecutorShutdown) => {
-                return (
-                    response::error_response(
-                        StatusCode::ServiceUnavailable,
-                        "Service Unavailable",
-                        "runact executor is shutting down",
-                    ),
-                    true,
-                );
-            }
+            other => return map_task_result(other),
         }
 
         if force.load(Ordering::Acquire) {
@@ -217,6 +228,11 @@ fn dispatch_async(
         }
 
         if context.is_cancelled() {
+            // A handler may cancel and complete in the same poll window. Prefer
+            // the completed response over discarding it as a cancellation.
+            if let Some(result) = task.try_recv() {
+                return map_task_result(result);
+            }
             return (
                 response::error_response(
                     StatusCode::ServiceUnavailable,
