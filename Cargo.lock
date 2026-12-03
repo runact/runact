@@ -505,6 +505,7 @@ dependencies = [
 name = "runact-web-server"
 version = "0.1.0"
 dependencies = [
+ "runact",
  "runact-web",
 ]
 

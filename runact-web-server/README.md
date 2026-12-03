@@ -3,8 +3,9 @@
 A **minimal blocking HTTP/1.1 server** built on `runact-web` types and routing.
 No hyper, no Tokio.
 
-**Status: M2.** Keep-alive, 405/OPTIONS, admission and graceful
-drain/shutdown are implemented. It is still not production-ready.
+**Status: M3.** Adds async handlers executed as Runact tasks, with a
+request deadline and cancellation token. The sync `runact-web` router path
+remains. It is still not production-ready.
 
 ## Scope
 
@@ -21,13 +22,46 @@ drain/shutdown are implemented. It is still not production-ready.
 - graceful shutdown: close idle keep-alive connections, drain in-flight
   requests up to `drain_timeout`, force sockets, then join finished threads
 - malformed/slow-client tests (timeouts, header/body limits, response-splitting)
+- async `AsyncHandler` bridge executed on Runact, with `request_timeout`,
+  cooperative cancellation and 504/500/503 mapping
+
+## Async bridge
+
+```rust,no_run
+use runact::Runtime;
+use runact_web_server::{RequestContext, Server};
+use runact_web::request::Request;
+use runact_web::response::{Response, StatusCode};
+# let runtime = Runtime::new().unwrap();
+let app = Server::new_async(
+    |_request: Request, context: RequestContext| async move {
+        // runs on a Runact worker
+        let _ = context.remaining();
+        Response {
+            status: StatusCode::OK,
+            reason: "OK".into(),
+            version: "HTTP/1.1".into(),
+            headers: Default::default(),
+            body: b"hello".to_vec(),
+        }
+    },
+    runtime.handle(),
+);
+# drop(app);
+```
+
+The `Runtime` must outlive the server. On timeout the server returns 504 and
+cancels the context token; the handler must observe it. Async mode owns
+routing/405/OPTIONS; the server's automatic 405/OPTIONS apply only to the sync
+router path.
 
 ## Not yet
 
 - streaming bodies
 - HTTP/2, TLS
 - WebSocket upgrade
-- Runact task bridge
+- async-mode automatic 405/OPTIONS (delegated to the async handler)
+- orphan-task accounting after a request timeout
 - chunked request bodies
 - graceful drain of active connections on shutdown
 - automatic 405/OPTIONS responses bypass `runact-web` router middleware;

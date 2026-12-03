@@ -9,4 +9,5 @@ repository = "https://github.com/runact/runact"
 publish = false
 
 [dependencies]
+runact = { version = "1.4", path = ".." }
 runact-web = { version = "0.3", path = "../runact-web" }

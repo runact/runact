@@ -1,19 +1,25 @@
 //! A minimal blocking HTTP/1.1 server for `runact-web`.
 //!
-//! **Status: M2.** HTTP/1.1 keep-alive, automatic 405/OPTIONS, bounded
-//! connection admission and graceful drain/shutdown are implemented. No
-//! streaming, HTTP/2, TLS, WebSocket upgrade or Runact task bridge yet.
+//! **Status: M3.** Adds a Runact task bridge: async handlers receive a
+//! request context with a deadline and cancellation token and execute on the
+//! Runact executor. The synchronous `runact-web::Router` path remains. No
+//! streaming, HTTP/2, TLS or WebSocket upgrade yet.
 //!
 //! This crate exists to keep HTTP transport separate from the `runact-web`
 //! protocol layer. It uses only `std` + `runact-web`; no hyper, no Tokio.
 
 pub mod config;
 mod connection;
+pub mod context;
+pub mod handler;
 mod request;
 mod response;
 
 pub use config::ServerConfig;
+pub use context::RequestContext;
+pub use handler::{AsyncHandler, BoxFuture};
 
+use runact::RuntimeHandle;
 use runact_web::response::StatusCode;
 use runact_web::router::Router;
 use std::io::{self, Read};
@@ -23,17 +29,53 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+/// Dispatch strategy: synchronous `runact-web` router or a Runact task.
+#[derive(Clone)]
+pub(crate) enum Dispatcher {
+    Sync(Arc<Router>),
+    Async {
+        handler: Arc<dyn AsyncHandler>,
+        runtime: RuntimeHandle,
+        request_ids: Arc<AtomicU64>,
+    },
+}
+
+impl Dispatcher {
+    pub(crate) fn next_request_id(&self) -> u64 {
+        match self {
+            Self::Sync(_) => 0,
+            Self::Async { request_ids, .. } => request_ids.fetch_add(1, Ordering::Relaxed),
+        }
+    }
+}
+
 /// A configured server, not yet bound.
 pub struct Server {
-    router: Router,
+    dispatcher: Dispatcher,
     config: ServerConfig,
 }
 
 impl Server {
-    /// Create a server with default limits.
+    /// Create a server using the synchronous `runact-web` router.
     pub fn new(router: Router) -> Self {
         Self {
-            router,
+            dispatcher: Dispatcher::Sync(Arc::new(router)),
+            config: ServerConfig::default(),
+        }
+    }
+
+    /// Create a server whose handlers execute as Runact tasks.
+    ///
+    /// The handler owns routing, 405/OPTIONS and extraction. The server
+    /// provides a deadline and cancellation token, returns 504 on deadline,
+    /// and maps handler panics/shutdown to 500/503.
+    pub fn new_async<H: AsyncHandler>(handler: H, runtime: RuntimeHandle) -> Self {
+        Self {
+            dispatcher: Dispatcher::Async {
+                handler: Arc::new(handler),
+                runtime,
+                request_ids: Arc::new(AtomicU64::new(0)),
+            },
             config: ServerConfig::default(),
         }
     }
@@ -49,7 +91,7 @@ impl Server {
         let listener = TcpListener::bind(addr)?;
         Ok(BoundServer {
             listener,
-            router: Arc::new(self.router),
+            dispatcher: self.dispatcher,
             config: self.config,
         })
     }
@@ -59,7 +101,7 @@ impl Server {
 /// [`serve_with_shutdown`](Self::serve_with_shutdown) to accept connections.
 pub struct BoundServer {
     listener: TcpListener,
-    router: Arc<Router>,
+    dispatcher: Dispatcher,
     config: ServerConfig,
 }
 
@@ -113,7 +155,7 @@ impl BoundServer {
                         }
                     };
 
-                    let router = self.router.clone();
+                    let dispatcher = self.dispatcher.clone();
                     let config = self.config.clone();
                     let connection_shutdown = shutdown.clone();
                     let spawned = thread::Builder::new()
@@ -121,7 +163,7 @@ impl BoundServer {
                         .spawn(move || {
                             let _ = connection::serve(
                                 stream,
-                                router,
+                                dispatcher,
                                 config,
                                 guard,
                                 connection_shutdown,

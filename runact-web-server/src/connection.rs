@@ -1,9 +1,13 @@
 //! Connection lifecycle: keep-alive, dispatch, 405/OPTIONS.
 
 use crate::ConnectionGuard;
+use crate::Dispatcher;
 use crate::config::ServerConfig;
+use crate::context::RequestContext;
+use crate::handler::AsyncHandler;
 use crate::request::{self, ReadError};
 use crate::response;
+use runact::{RuntimeHandle, TaskError};
 use runact_web::headers::Headers;
 use runact_web::request::{Method, Request};
 use runact_web::response::{Response, StatusCode};
@@ -13,10 +17,11 @@ use std::net::TcpStream;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 pub(crate) fn serve(
     mut stream: TcpStream,
-    router: Arc<Router>,
+    dispatcher: Dispatcher,
     config: ServerConfig,
     _guard: ConnectionGuard,
     shutdown: Arc<AtomicBool>,
@@ -24,6 +29,7 @@ pub(crate) fn serve(
 ) -> io::Result<()> {
     stream.set_write_timeout(Some(config.write_timeout))?;
     let _ = stream.set_nodelay(true);
+    let peer_addr = stream.peer_addr().ok();
 
     let mut served = 0usize;
     loop {
@@ -70,21 +76,27 @@ pub(crate) fn serve(
         let mut keep_alive = keep_alive_for(&outcome.request, &config, served)
             && !outcome.pipelined
             && !shutdown.load(Ordering::Acquire);
+        let context = RequestContext::new(
+            dispatcher.next_request_id(),
+            Instant::now() + config.request_timeout,
+            peer_addr,
+        );
 
-        let (response, panicked) =
-            match catch_unwind(AssertUnwindSafe(|| dispatch(&router, outcome.request))) {
-                Ok(response) => (response, false),
-                Err(_) => (
-                    response::error_response(
-                        StatusCode::InternalServerError,
-                        "Internal Server Error",
-                        "internal server error",
-                    ),
-                    true,
+        let (response, force_close) = match catch_unwind(AssertUnwindSafe(|| {
+            dispatch(&dispatcher, outcome.request, context, &shutdown)
+        })) {
+            Ok(result) => result,
+            Err(_) => (
+                response::error_response(
+                    StatusCode::InternalServerError,
+                    "Internal Server Error",
+                    "internal server error",
                 ),
-            };
-        if panicked {
-            // A handler panic is not safe to keep alive; respond 500 and close.
+                true,
+            ),
+        };
+        if force_close {
+            // Timeout, shutdown, panic or spawn failure is not safe to keep alive.
             keep_alive = false;
         }
         let write_result = response::write_response(&mut stream, &response, method, keep_alive);
@@ -124,7 +136,102 @@ fn keep_alive_for(request: &Request, config: &ServerConfig, served: usize) -> bo
     protocol_keep_alive && request_limit_ok
 }
 
-fn dispatch(router: &Router, request: Request) -> Response {
+fn dispatch(
+    dispatcher: &Dispatcher,
+    request: Request,
+    context: RequestContext,
+    shutdown: &AtomicBool,
+) -> (Response, bool) {
+    match dispatcher {
+        Dispatcher::Sync(router) => (dispatch_sync(router, request), false),
+        Dispatcher::Async {
+            handler, runtime, ..
+        } => dispatch_async(handler.as_ref(), runtime, request, context, shutdown),
+    }
+}
+
+fn dispatch_async(
+    handler: &dyn AsyncHandler,
+    runtime: &RuntimeHandle,
+    request: Request,
+    context: RequestContext,
+    shutdown: &AtomicBool,
+) -> (Response, bool) {
+    let future = handler.handle(request, context.clone());
+    let task = match runtime.spawn_task(future) {
+        Ok(task) => task,
+        Err(_) => {
+            return (
+                response::error_response(
+                    StatusCode::ServiceUnavailable,
+                    "Service Unavailable",
+                    "runact executor is shutting down",
+                ),
+                true,
+            );
+        }
+    };
+
+    loop {
+        if let Some(result) = task.try_recv() {
+            return match result {
+                Ok(response) => (response, false),
+                Err(TaskError::Panic(_)) => (
+                    response::error_response(
+                        StatusCode::InternalServerError,
+                        "Internal Server Error",
+                        "internal server error",
+                    ),
+                    true,
+                ),
+                Err(TaskError::Timeout) => (
+                    response::error_response(
+                        StatusCode::Custom(504),
+                        "Gateway Timeout",
+                        "request deadline exceeded",
+                    ),
+                    true,
+                ),
+                Err(TaskError::ExecutorShutdown) => (
+                    response::error_response(
+                        StatusCode::ServiceUnavailable,
+                        "Service Unavailable",
+                        "runact executor is shutting down",
+                    ),
+                    true,
+                ),
+            };
+        }
+
+        if shutdown.load(Ordering::Acquire) {
+            context.cancel();
+            return (
+                response::error_response(
+                    StatusCode::ServiceUnavailable,
+                    "Service Unavailable",
+                    "server is shutting down",
+                ),
+                true,
+            );
+        }
+
+        if Instant::now() >= context.deadline() {
+            context.cancel();
+            return (
+                response::error_response(
+                    StatusCode::Custom(504),
+                    "Gateway Timeout",
+                    "request deadline exceeded",
+                ),
+                true,
+            );
+        }
+
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn dispatch_sync(router: &Router, request: Request) -> Response {
     let original_method = request.method;
     let allowed = router.allowed_methods(&request.path);
 
@@ -138,7 +245,6 @@ fn dispatch(router: &Router, request: Request) -> Response {
         original_method
     };
 
-    // Automatic OPTIONS when no explicit OPTIONS route exists.
     if original_method == Method::Options
         && !allowed.is_empty()
         && !allowed.contains(&Method::Options)

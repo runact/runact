@@ -22,6 +22,9 @@ pub struct ServerConfig {
     /// How long shutdown waits for in-flight requests before forcing sockets
     /// closed.
     pub drain_timeout: Duration,
+    /// Deadline for one async request. On expiry the server returns 504 and
+    /// cancels the request token; the handler must observe it to stop early.
+    pub request_timeout: Duration,
 }
 
 impl Default for ServerConfig {
@@ -36,6 +39,7 @@ impl Default for ServerConfig {
             max_connections: 1024,
             max_requests_per_connection: 100,
             drain_timeout: Duration::from_secs(30),
+            request_timeout: Duration::from_secs(30),
         }
     }
 }
